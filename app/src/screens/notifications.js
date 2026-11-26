@@ -1,0 +1,144 @@
+import { useThemeStyles, LinearGradient, StatusBar } from '../components/dashboard/theme';
+import React, { useEffect, useState } from 'react';
+import { BackHandler, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import NotificationSettings from './notificationSettings';
+import { Icon, Label, ink } from '../components/dashboard/ui';
+import { sharedStyles } from '../components/dashboard/sharedStyles';
+
+const secondary = '#657D96';
+const filters = ['All', 'Needs attention', 'Updates'];
+const entries = [
+  { id: 'tank', deviceId: 'nads', section: 'Needs attention', icon: 'DropOutline', color: '#C7790A',
+    title: 'Water tank almost full', time: '10 min ago',
+    description: 'Tank is 90% full. Empty it soon to keep your dehumidifier running.' },
+  { id: 'humidity', deviceId: 'jessica', section: 'Today', icon: 'DropOutline', color: '#388CEF',
+    title: 'High humidity detected', time: '9:30 AM',
+    description: 'Humidity reached 82%. Dehumidifier turned on automatically.', badge: 'Running' },
+  { id: 'connection', deviceId: 'nads', section: 'Today', icon: 'Signal', color: '#6E8BA8',
+    title: 'Pod reconnected', time: '8:45 AM', description: 'Your pod is online and monitoring again.' },
+  { id: 'normal', deviceId: 'jessica', section: 'Yesterday', icon: 'CheckCircle', color: '#2D9360',
+    title: 'Humidity back to normal', time: '6:20 PM', description: 'Humidity returned to your target range.' },
+];
+
+function NotificationCard({ entry, device, onViewDevice }) {
+  const styles = useThemeStyles(baseStyles);
+  const attention = entry.section === 'Needs attention';
+  return <View style={[styles.event, attention ? styles.attentionCard : styles.lift]}>
+    <Icon name={entry.icon} size={attention ? 25 : 23} color={entry.color} />
+    <View style={styles.grow}>
+      <View style={styles.eventHeading}>
+        <Label size={13} weight={700} style={styles.grow}>{entry.title}</Label>
+        <Label size={9} color={secondary}>{entry.time}</Label>
+      </View>
+      <Label size={10} weight={400} color={secondary} style={styles.meta}>{device.name} · {device.room}</Label>
+      <Label size={11} weight={400} color={secondary} style={styles.eventCopy}>{entry.description}</Label>
+      {!!entry.badge && <Label size={9} color="#246EAE" style={styles.running}>{entry.badge}</Label>}
+      {attention && <Pressable style={styles.viewButton} accessibilityRole="button" onPress={() => onViewDevice(device.id)}>
+        <Label size={11} weight={700} color="#FFF">View device</Label>
+      </Pressable>}
+    </View>
+  </View>;
+}
+
+export default function Notifications({ devices, onViewDevice, onClose, preferences, onPreferencesChange, updatesRead, onMarkRead }) {
+  const styles = useThemeStyles(baseStyles);
+  const [filter, setFilter] = useState('All');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  function back() {
+    if (settingsOpen) setSettingsOpen(false);
+    else onClose();
+  }
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
+    return () => subscription.remove();
+  }, [settingsOpen, onClose]);
+
+  const deviceMap = new Map(devices.map(device => [device.id, device]));
+  const available = entries.filter(entry => deviceMap.has(entry.deviceId));
+  const attentionCount = available.filter(entry => entry.section === 'Needs attention').length;
+  const sections = filter === 'Needs attention' ? ['Needs attention'] :
+    filter === 'Updates' ? ['Today', 'Yesterday'] : ['Needs attention', 'Today', 'Yesterday'];
+  return <LinearGradient colors={['#C4D7E4', '#FFFFFF']} locations={[0, 0.69]} style={sharedStyles.screen}>
+    <StatusBar barStyle="dark-content" />
+    <SafeAreaView style={sharedStyles.screen}>
+      <View style={styles.toolbar}>
+        <Pressable style={styles.action} accessibilityRole="button" accessibilityLabel={settingsOpen ? 'Back to Notifications' : 'Back to current tab'} onPress={back}>
+          <Icon name="Back" size={20} />
+        </Pressable>
+        <Label size={18} weight={700} accessibilityRole="header" style={styles.heading}>{settingsOpen ? 'Notification settings' : 'Notifications'}</Label>
+        <View style={styles.action}>
+          {!settingsOpen && <Pressable accessibilityRole="button" accessibilityLabel="Notification settings"
+            onPress={() => setSettingsOpen(true)} style={styles.action}>
+            <Icon name="Settings" size={21} />
+          </Pressable>}
+        </View>
+      </View>
+      <ScrollView key={settingsOpen ? 'settings' : 'inbox'} contentContainerStyle={styles.content}>
+        {settingsOpen ? <NotificationSettings preferences={preferences} onChange={onPreferencesChange} /> : <>
+          <View style={styles.filters}>
+            {filters.map(item => <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected: item === filter }}
+              onPress={() => setFilter(item)} style={[styles.filter, item === 'Needs attention' && styles.wideFilter, item === filter && styles.activeFilter]}>
+              <Label size={11} weight={item === filter ? 700 : 500} color={item === filter ? '#FFF' : ink}>{item}</Label>
+            </Pressable>)}
+          </View>
+          <View style={[styles.overview, styles.lift]}>
+            <Icon name="ShieldOutline" size={32} color="#4087C1" />
+            <View style={styles.grow}>
+              <Label size={11} weight={400} color={secondary}>Your home at a glance</Label>
+              <Label size={15} weight={700}>{attentionCount === 0 ? 'Your devices are up to date' :
+                attentionCount === 1 ? '1 device needs attention' : `${attentionCount} devices need attention`}</Label>
+              <Label size={10} weight={400} color={secondary} style={styles.meta}>{devices.length} {devices.length === 1 ? 'pod' : 'pods'} connected · Updated just now</Label>
+            </View>
+          </View>
+          {sections.map(section => {
+            const list = available.filter(entry => entry.section === section);
+            if (!list.length) return null;
+            return <View key={section} style={styles.section}>
+              <View style={styles.sectionHeading}>
+                <Label size={15} weight={700} accessibilityRole="header">{section}</Label>
+                {section === 'Needs attention' && <Label size={10} weight={700} color="#8B5912" style={styles.sectionCount}>{list.length}</Label>}
+                {section === 'Today' && <Pressable style={styles.markRead} accessibilityRole="button"
+                  accessibilityState={{ disabled: updatesRead }} disabled={updatesRead} onPress={onMarkRead}>
+                  <Label size={10} color={secondary}>{updatesRead ? 'All updates read' : 'Mark all as read'}</Label>
+                </Pressable>}
+              </View>
+              {list.map(entry => <NotificationCard key={entry.id} entry={entry}
+                device={deviceMap.get(entry.deviceId)} onViewDevice={onViewDevice} />)}
+            </View>;
+          })}
+          {(filter === 'Needs attention' || available.length === 0) &&
+            <Label size={11} weight={400} color={secondary} style={styles.empty}>
+              {attentionCount ? 'You’re up to date on all other alerts.' : 'You’re all caught up.'}
+            </Label>}
+        </>}
+      </ScrollView>
+    </SafeAreaView>
+  </LinearGradient>;
+}
+
+const baseStyles = StyleSheet.create({
+  grow: { flex: 1 },
+  toolbar: { alignSelf: 'center', width: '100%', maxWidth: 560, minHeight: 44, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 9 },
+  heading: { flex: 1, textAlign: 'center' },
+  action: { width: 36, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
+  content: { alignSelf: 'center', width: '100%', maxWidth: 560, paddingHorizontal: 17, paddingTop: 7, paddingBottom: 22, gap: 12 },
+  filters: { flexDirection: 'row', gap: 7 },
+  filter: { flex: 1, minHeight: 35, borderRadius: 18, backgroundColor: '#FFF', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  wideFilter: { flex: 1.55 },
+  activeFilter: { backgroundColor: ink },
+  overview: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 82, borderRadius: 15, padding: 12, backgroundColor: '#E5F2FC' },
+  lift: { shadowColor: '#243A4C', shadowOpacity: 0.26, shadowRadius: 2, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
+  section: { gap: 8, marginTop: 3 },
+  sectionHeading: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  sectionCount: { backgroundColor: '#FFE5AD', borderRadius: 10, minWidth: 19, paddingVertical: 2, textAlign: 'center', overflow: 'hidden' },
+  markRead: { marginLeft: 'auto', paddingVertical: 5, paddingHorizontal: 2 },
+  event: { flexDirection: 'row', gap: 11, borderRadius: 15, padding: 12, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#E1EBF3' },
+  eventHeading: { flexDirection: 'row', alignItems: 'flex-start', gap: 5 },
+  attentionCard: { backgroundColor: '#FFF8E8', borderColor: '#E9AE43' },
+  meta: { marginTop: 3 },
+  eventCopy: { marginTop: 6, lineHeight: 16 },
+  running: { alignSelf: 'flex-start', marginTop: 4, borderRadius: 5, overflow: 'hidden', backgroundColor: '#E6F2FC', paddingHorizontal: 8, paddingVertical: 2 },
+  viewButton: { alignSelf: 'flex-start', marginTop: 6, paddingHorizontal: 13, minHeight: 28, borderRadius: 8, backgroundColor: ink, justifyContent: 'center' },
+  empty: { textAlign: 'center', marginTop: 11 },
+});
