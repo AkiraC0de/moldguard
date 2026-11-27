@@ -25,6 +25,11 @@ const envSchema = z.object({
     z.array(corsOrigin).min(1).optional(),
   ),
   REDIS_URL: z.url(),
+  GOOGLE_CLIENT_ID: z.string().trim().min(1),
+  GOOGLE_CLIENT_SECRET: z.string().trim().min(1),
+  GOOGLE_EMAIL: z.email(),
+  GOOGLE_REDIRECT_URI: z.url(),
+  GOOGLE_GMAIL_REFRESH_TOKEN: z.string().trim().min(1).optional(),
 }).superRefine((value, context) => {
   if (value.NODE_ENV === "production" && !value.CORS_ORIGIN) {
     context.addIssue({
@@ -48,4 +53,9 @@ export const env = envSchema.parse({
   PORT: process.env.PORT,
   CORS_ORIGIN: process.env.CORS_ORIGIN,
   REDIS_URL: process.env.REDIS_URL,
+  GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
+  GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
+  GOOGLE_EMAIL: process.env.GOOGLE_EMAIL,
+  GOOGLE_REDIRECT_URI: process.env.GOOGLE_REDIRECT_URI,
+  GOOGLE_GMAIL_REFRESH_TOKEN: process.env.GOOGLE_GMAIL_REFRESH_TOKEN,
 })
