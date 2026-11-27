@@ -24,6 +24,7 @@ const envSchema = z.object({
     value => typeof value === "string" ? value.split(",").map(origin => origin.trim()) : value,
     z.array(corsOrigin).min(1).optional(),
   ),
+  REDIS_URL: z.url(),
 }).superRefine((value, context) => {
   if (value.NODE_ENV === "production" && !value.CORS_ORIGIN) {
     context.addIssue({
@@ -32,10 +33,19 @@ const envSchema = z.object({
       message: "is required in production",
     })
   }
+
+  if (!value.REDIS_URL.startsWith("redis://") && !value.REDIS_URL.startsWith("rediss://")) {
+    context.addIssue({
+      code: "custom",
+      path: ["REDIS_URL"],
+      message: "must use redis:// or rediss://",
+    })
+  }
 })
 
 export const env = envSchema.parse({
   NODE_ENV: process.env.NODE_ENV,
   PORT: process.env.PORT,
   CORS_ORIGIN: process.env.CORS_ORIGIN,
+  REDIS_URL: process.env.REDIS_URL,
 })
