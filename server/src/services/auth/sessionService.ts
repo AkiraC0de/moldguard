@@ -16,6 +16,50 @@ const SESSION_SELECT = {
   revokedAt: true,
 } as const
 
+const HISTORICAL_SESSION_SELECT = {
+  userId: true,
+  revokedAt: true,
+} as const
+
+type SessionRecord = {
+  id: string
+  userId: string
+  expiresAt: Date
+  revokedAt: Date | null
+}
+
+type HistoricalSession = {
+  userId: string
+  revokedAt: Date | null
+}
+
+export interface SessionUserRepository {
+  findFirst(args: {
+    where: Prisma.UserSessionWhereInput
+    select: typeof SESSION_SELECT
+  }): Promise<SessionRecord | null>
+  findUnique(args: {
+    where: Prisma.UserSessionWhereUniqueInput
+    select: typeof HISTORICAL_SESSION_SELECT
+  }): Promise<HistoricalSession | null>
+  updateMany(args: {
+    where: Prisma.UserSessionWhereInput
+    data: { revokedAt: Date }
+  }): Promise<{ count: number }>
+  create(args: {
+    data: Prisma.UserSessionUncheckedCreateInput
+    select: typeof SESSION_SELECT
+  }): Promise<SessionRecord>
+}
+
+export interface SessionTransaction {
+  userSession: SessionUserRepository
+}
+
+export interface SessionDatabase extends SessionTransaction {
+  $transaction<T>(callback: (transaction: SessionTransaction) => Promise<T>): Promise<T>
+}
+
 function getSessionCreateData(
   userId: string,
   refreshToken: string,
@@ -38,6 +82,24 @@ function createResponse(userId: string, refreshToken: string): SessionResponse {
   }
 }
 
+function createSessionUserRepository(client: Pick<Prisma.TransactionClient, "userSession">): SessionUserRepository {
+  return {
+    findFirst: args => client.userSession.findFirst(args) as unknown as Promise<SessionRecord | null>,
+    findUnique: args => client.userSession.findUnique(args) as unknown as Promise<HistoricalSession | null>,
+    updateMany: args => client.userSession.updateMany(args),
+    create: args => client.userSession.create(args) as unknown as Promise<SessionRecord>,
+  }
+}
+
+function createSessionTransaction(client: Prisma.TransactionClient): SessionTransaction {
+  return { userSession: createSessionUserRepository(client) }
+}
+
+const productionDatabase: SessionDatabase = {
+  userSession: createSessionUserRepository(prisma),
+  $transaction: callback => prisma.$transaction(transaction => callback(createSessionTransaction(transaction))),
+}
+
 export async function createSession(
   userId: string,
   metadata: SessionMetadata,
@@ -45,7 +107,7 @@ export async function createSession(
   const now = new Date()
   const refreshToken = generateRefreshToken()
 
-  await prisma.userSession.create({
+  await productionDatabase.userSession.create({
     data: getSessionCreateData(userId, refreshToken, metadata, now),
     select: SESSION_SELECT,
   })
@@ -53,7 +115,30 @@ export async function createSession(
   return createResponse(userId, refreshToken)
 }
 
-export async function refreshSession(
+type RefreshOutcome =
+  | { kind: "success"; userId: string }
+  | { kind: "invalid" }
+
+async function revokeSessionsAfterReplay(
+  transaction: SessionTransaction,
+  refreshTokenHash: Uint8Array<ArrayBuffer>,
+  now: Date,
+): Promise<void> {
+  const historicalSession = await transaction.userSession.findUnique({
+    where: { refreshTokenHash },
+    select: HISTORICAL_SESSION_SELECT,
+  })
+
+  if (historicalSession && historicalSession.revokedAt !== null) {
+    await transaction.userSession.updateMany({
+      where: { userId: historicalSession.userId, revokedAt: null },
+      data: { revokedAt: now },
+    })
+  }
+}
+
+export async function refreshSessionWithDatabase(
+  database: SessionDatabase,
   refreshToken: string,
   metadata: SessionMetadata,
 ): Promise<SessionResponse> {
@@ -61,7 +146,7 @@ export async function refreshSession(
   const now = new Date()
   const replacementRefreshToken = generateRefreshToken()
 
-  const userId = await prisma.$transaction(async transaction => {
+  const outcome = await database.$transaction(async transaction => {
     const session = await transaction.userSession.findFirst({
       where: {
         refreshTokenHash,
@@ -72,19 +157,8 @@ export async function refreshSession(
     })
 
     if (!session) {
-      const historicalSession = await transaction.userSession.findUnique({
-        where: { refreshTokenHash },
-        select: { userId: true, revokedAt: true },
-      })
-
-      if (historicalSession && historicalSession.revokedAt !== null) {
-        await transaction.userSession.updateMany({
-          where: { userId: historicalSession.userId, revokedAt: null },
-          data: { revokedAt: now },
-        })
-      }
-
-      throw new AuthenticationError("Invalid refresh token")
+      await revokeSessionsAfterReplay(transaction, refreshTokenHash, now)
+      return { kind: "invalid" as const }
     }
 
     const revoked = await transaction.userSession.updateMany({
@@ -97,37 +171,44 @@ export async function refreshSession(
     })
 
     if (revoked.count !== 1) {
-      const historicalSession = await transaction.userSession.findUnique({
-        where: { refreshTokenHash },
-        select: { userId: true, revokedAt: true },
-      })
-
-      if (historicalSession && historicalSession.revokedAt !== null) {
-        await transaction.userSession.updateMany({
-          where: { userId: historicalSession.userId, revokedAt: null },
-          data: { revokedAt: now },
-        })
-      }
-
-      throw new AuthenticationError("Invalid refresh token")
+      await revokeSessionsAfterReplay(transaction, refreshTokenHash, now)
+      return { kind: "invalid" as const }
     }
 
     await transaction.userSession.create({
       data: getSessionCreateData(session.userId, replacementRefreshToken, metadata, now),
       select: SESSION_SELECT,
     })
-    return session.userId
+    return { kind: "success" as const, userId: session.userId }
   })
 
-  return createResponse(userId, replacementRefreshToken)
+  if (outcome.kind === "invalid") {
+    throw new AuthenticationError("Invalid refresh token")
+  }
+
+  return createResponse(outcome.userId, replacementRefreshToken)
 }
 
-export async function revokeSession(refreshToken: string): Promise<void> {
-  await prisma.userSession.updateMany({
+export async function refreshSession(
+  refreshToken: string,
+  metadata: SessionMetadata,
+): Promise<SessionResponse> {
+  return refreshSessionWithDatabase(productionDatabase, refreshToken, metadata)
+}
+
+export async function revokeSessionWithDatabase(
+  database: SessionDatabase,
+  refreshToken: string,
+): Promise<void> {
+  await database.userSession.updateMany({
     where: {
       refreshTokenHash: hashRefreshToken(refreshToken),
       revokedAt: null,
     },
     data: { revokedAt: new Date() },
   })
+}
+
+export async function revokeSession(refreshToken: string): Promise<void> {
+  return revokeSessionWithDatabase(productionDatabase, refreshToken)
 }

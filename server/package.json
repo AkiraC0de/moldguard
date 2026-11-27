@@ -9,7 +9,7 @@
     "dev": "tsx watch --env-file=.env ./src/index.ts",
     "build": "tsc",
     "test": "npm run test:auth",
-    "test:auth": "tsx --test src/services/auth/authPrimitives.test.ts",
+    "test:auth": "tsx --test src/services/auth/authPrimitives.test.ts src/services/auth/sessionService.test.ts",
     "check:env": "tsx ./scripts/check-env-validation.ts",
     "prisma:generate": "prisma generate",
     "start": "node ./dist/index.js"
