@@ -1,8 +1,3 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Get a free hosted Postgres database in seconds: `npx create-db`
-
 generator client {
   provider = "prisma-client"
   output   = "../src/generated"
@@ -10,4 +5,65 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+model User {
+  id              String          @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  email           String          @unique @db.Citext
+  emailVerifiedAt DateTime?       @map("email_verified_at") @db.Timestamptz(6)
+  displayName     String          @map("display_name")
+  avatarUrl       String?         @map("avatar_url")
+  status          String          @default("active")
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime        @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  credential UserCredential?
+  identities UserIdentity[]
+  sessions   UserSession[]
+
+  @@map("users")
+}
+
+model UserCredential {
+  userId         String    @id @map("user_id") @db.Uuid
+  passwordHash   String    @map("password_hash")
+  failedAttempts Int       @default(0) @map("failed_attempts")
+  lockedUntil    DateTime? @map("locked_until") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_credentials")
+}
+
+model UserIdentity {
+  id             String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  provider       String
+  providerUserId String    @map("provider_user_id")
+  providerEmail  String?   @map("provider_email") @db.Citext
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastUsedAt     DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerUserId], map: "uq_provider_identity")
+  @@index([userId], map: "idx_user_identities_user_id")
+  @@map("user_identities")
+}
+
+model UserSession {
+  id               String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  refreshTokenHash Bytes     @unique @map("refresh_token_hash") @db.ByteA
+  userAgent        String?   @map("user_agent")
+  ipAddress        String?   @map("ip_address") @db.Inet
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "idx_user_sessions_active")
+  @@map("user_sessions")
 }
