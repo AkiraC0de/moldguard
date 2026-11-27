@@ -1,5 +1,6 @@
 import "dotenv/config"
 import { z } from "zod"
+import { JWT_AUDIENCE, JWT_ISSUER } from "./auth.js"
 
 const corsOrigin = z.string().trim().min(1).refine(value => {
   try {
@@ -17,6 +18,8 @@ const corsOrigin = z.string().trim().min(1).refine(value => {
   }
 }, { error: "must be an HTTP(S) or Capacitor origin without a path" })
 
+const serverSecret = z.string().trim().min(32, { error: "must be at least 32 characters" })
+
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -30,6 +33,10 @@ const envSchema = z.object({
   GOOGLE_EMAIL: z.email(),
   GOOGLE_REDIRECT_URI: z.url(),
   GOOGLE_GMAIL_REFRESH_TOKEN: z.string().trim().min(1).optional(),
+  AUTH_OTP_SECRET: serverSecret,
+  JWT_SECRET: serverSecret,
+  JWT_ISSUER: z.literal(JWT_ISSUER).default(JWT_ISSUER),
+  JWT_AUDIENCE: z.literal(JWT_AUDIENCE).default(JWT_AUDIENCE),
 }).superRefine((value, context) => {
   if (value.NODE_ENV === "production" && !value.CORS_ORIGIN) {
     context.addIssue({
@@ -58,4 +65,8 @@ export const env = envSchema.parse({
   GOOGLE_EMAIL: process.env.GOOGLE_EMAIL,
   GOOGLE_REDIRECT_URI: process.env.GOOGLE_REDIRECT_URI,
   GOOGLE_GMAIL_REFRESH_TOKEN: process.env.GOOGLE_GMAIL_REFRESH_TOKEN,
+  AUTH_OTP_SECRET: process.env.AUTH_OTP_SECRET,
+  JWT_SECRET: process.env.JWT_SECRET,
+  JWT_ISSUER: process.env.JWT_ISSUER,
+  JWT_AUDIENCE: process.env.JWT_AUDIENCE,
 })
