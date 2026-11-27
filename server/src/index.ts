@@ -1,6 +1,7 @@
 import express from "express"
 import cookieParser from "cookie-parser"
 import cors from "cors"
+import { prisma } from "./lib/prisma.js"
 
 const app = express()
 
@@ -18,7 +19,23 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   process.exit(1)
 }
 
-app.listen(port, () => {
-  console.log("Backend successfully started at PORT: ", port)
+async function start() {
+  await prisma.$queryRaw`SELECT 1`
+  const server = app.listen(port, () => {
+    console.log("Backend successfully started at PORT: ", port)
+  })
+
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, async () => {
+      server.close()
+      await prisma.$disconnect()
+    })
+  }
+}
+
+start().catch(async error => {
+  console.error("Database connection failed", error)
+  await prisma.$disconnect()
+  process.exit(1)
 })
 
