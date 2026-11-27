@@ -1,40 +1,82 @@
 import express from "express"
 import cookieParser from "cookie-parser"
 import cors from "cors"
+import helmet from "helmet"
+import { rateLimit } from "express-rate-limit"
 import { prisma } from "./lib/prisma.js"
+import authRoutes from "./routes/authRoutes.js"
+import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js"
+import { env } from "./config/env.js"
 
 const app = express()
 
-app.use(express.json({ limit: "100kb" }))
-app.use(cookieParser())
-
+app.disable("x-powered-by")
+app.use(helmet())
 app.use(cors({
   credentials: true,
-  // Will require future cors validation before DEPLOYMENT.
+  origin: env.CORS_ORIGIN ?? false,
 }))
+app.use(rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+}))
+app.use(express.json({ limit: "100kb" }))
+app.use(express.urlencoded({ extended: false, limit: "20kb" }))
+app.use(cookieParser())
 
-const port = Number(process.env.PORT ?? 3000)
-if (!Number.isInteger(port) || port < 1 || port > 65535) {
-  console.error(`PORT must be an integer between 1 and 65535 (got "${process.env.PORT}"). Refusing to start.`)
-  process.exit(1)
-}
+app.use("/api/auth", authRoutes)
+app.use(notFoundHandler)
+app.use(errorHandler)
+
+const port = env.PORT
+const SHUTDOWN_TIMEOUT_MS = 10_000
 
 async function start() {
   await prisma.$queryRaw`SELECT 1`
-  const server = app.listen(port, () => {
-    console.log("Backend successfully started at PORT: ", port)
+  const server = app.listen(port)
+  await new Promise<void>((resolve, reject) => {
+    server.once("listening", resolve)
+    server.once("error", reject)
   })
+  console.log("Backend successfully started at PORT: ", port)
 
+  let shuttingDown = false
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.once(signal, async () => {
-      server.close()
-      await prisma.$disconnect()
+    process.once(signal, () => {
+      if (shuttingDown) return
+      shuttingDown = true
+
+      const timeout = setTimeout(() => {
+        console.error("Server shutdown timed out")
+        process.exit(1)
+      }, SHUTDOWN_TIMEOUT_MS)
+
+      server.close(async error => {
+        if (error) console.error("Server shutdown failed", error.message)
+        try {
+          await prisma.$disconnect()
+          clearTimeout(timeout)
+          process.exit(error ? 1 : 0)
+        } catch (disconnectError) {
+          clearTimeout(timeout)
+          console.error(
+            "Database shutdown failed",
+            disconnectError instanceof Error ? disconnectError.message : "Unknown error",
+          )
+          process.exit(1)
+        }
+      })
     })
   }
 }
 
 start().catch(async error => {
-  console.error("Database connection failed", error)
+  console.error(
+    "Database connection failed",
+    error instanceof Error ? error.message : "Unknown error",
+  )
   await prisma.$disconnect()
   process.exit(1)
 })
