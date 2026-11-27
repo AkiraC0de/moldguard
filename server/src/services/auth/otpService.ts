@@ -1,0 +1,362 @@
+import {
+  createHash,
+  createHmac,
+  randomInt as nodeRandomInt,
+  timingSafeEqual,
+} from "node:crypto"
+import { env } from "../../config/env.js"
+import {
+  OTP_MAX_ATTEMPTS,
+  OTP_TTL_SECONDS,
+} from "../../config/auth.js"
+import { redisClient } from "../../lib/redis.js"
+import { sendEmail, type EmailMessage } from "../gmailService.js"
+import { buildSignupOtpEmail } from "./authEmailTemplates.js"
+
+export const OTP_RESEND_COOLDOWN_SECONDS = 60
+export const OTP_RATE_WINDOW_SECONDS = 60 * 60
+export const OTP_MAX_SENDS_PER_EMAIL = 5
+export const OTP_MAX_SENDS_PER_IP = 20
+
+export const OTP_REQUEST_SCRIPT = `
+local emailCount = tonumber(redis.call('GET', KEYS[1]) or '0')
+local ipCount = tonumber(redis.call('GET', KEYS[2]) or '0')
+if emailCount >= tonumber(ARGV[1]) or ipCount >= tonumber(ARGV[2]) then
+  return 0
+end
+
+redis.call('SET', KEYS[3], ARGV[4], 'EX', ARGV[5])
+redis.call('SET', KEYS[4], '1', 'EX', ARGV[6])
+
+local nextEmailCount = redis.call('INCR', KEYS[1])
+if nextEmailCount == 1 then
+  redis.call('EXPIRE', KEYS[1], ARGV[3])
+end
+local nextIpCount = redis.call('INCR', KEYS[2])
+if nextIpCount == 1 then
+  redis.call('EXPIRE', KEYS[2], ARGV[3])
+end
+return 1
+`
+
+export const OTP_RESEND_SCRIPT = `
+if redis.call('EXISTS', KEYS[4]) == 1 then
+  return -2
+end
+
+local emailCount = tonumber(redis.call('GET', KEYS[1]) or '0')
+local ipCount = tonumber(redis.call('GET', KEYS[2]) or '0')
+if emailCount >= tonumber(ARGV[1]) or ipCount >= tonumber(ARGV[2]) then
+  return 0
+end
+
+redis.call('SET', KEYS[3], ARGV[4], 'EX', ARGV[5])
+redis.call('SET', KEYS[4], '1', 'EX', ARGV[6])
+
+local nextEmailCount = redis.call('INCR', KEYS[1])
+if nextEmailCount == 1 then
+  redis.call('EXPIRE', KEYS[1], ARGV[3])
+end
+local nextIpCount = redis.call('INCR', KEYS[2])
+if nextIpCount == 1 then
+  redis.call('EXPIRE', KEYS[2], ARGV[3])
+end
+return 1
+`
+
+/**
+ * The read, fixed-length comparison, and this conditional mutation together
+ * implement verify-and-consume. The script is the final atomic gate: it only
+ * consumes the exact challenge snapshot that was compared by the caller.
+ */
+export const OTP_VERIFY_SCRIPT = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  return {-1, 0}
+end
+
+local challenge = cjson.decode(raw)
+local snapshot = cjson.decode(ARGV[2])
+if challenge.digest ~= snapshot.digest or challenge.createdAt ~= snapshot.createdAt then
+  return {-3, 0}
+end
+
+local attempts = tonumber(challenge.attempts or 0)
+local maxAttempts = tonumber(ARGV[4])
+if attempts >= maxAttempts then
+  redis.call('DEL', KEYS[1])
+  return {-2, attempts}
+end
+
+if ARGV[3] == '1' and ARGV[1] == challenge.digest then
+  redis.call('DEL', KEYS[1])
+  return {1, attempts}
+end
+
+attempts = attempts + 1
+if attempts >= maxAttempts then
+  redis.call('DEL', KEYS[1])
+  return {-2, attempts}
+end
+
+challenge.attempts = attempts
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl <= 0 then
+  redis.call('DEL', KEYS[1])
+  return {-1, attempts}
+end
+redis.call('SET', KEYS[1], cjson.encode(challenge))
+redis.call('PEXPIRE', KEYS[1], ttl)
+return {0, attempts}
+`
+
+export interface OtpRedisClient {
+  eval(
+    script: string,
+    options: { keys: string[]; arguments: string[] },
+  ): Promise<unknown>
+}
+
+export type OtpEmailSender = (message: EmailMessage) => Promise<unknown>
+
+export interface OtpServiceDependencies {
+  redis?: OtpRedisClient
+  sendEmail?: OtpEmailSender
+  secret?: string
+  randomInt?: (min: number, max: number) => number
+}
+
+export type OtpErrorKind =
+  | "invalid"
+  | "expired"
+  | "locked"
+  | "cooldown"
+  | "rate_limited"
+  | "invalid_input"
+
+export class OtpError extends Error {
+  constructor(readonly kind: OtpErrorKind, message: string) {
+    super(message)
+    this.name = "OtpError"
+  }
+}
+
+export function normalizeOtpEmail(email: string): string {
+  const normalized = email.trim().toLowerCase()
+  if (normalized.length === 0 || normalized.length > 320 || /[\r\n]/.test(normalized)) {
+    throw new OtpError("invalid_input", "A valid email address is required")
+  }
+  return normalized
+}
+
+export function buildOtpChallengeKey(email: string): string {
+  return `auth:signup-otp:${normalizeOtpEmail(email)}`
+}
+
+function buildResendCooldownKey(email: string): string {
+  return `auth:signup-resend:${normalizeOtpEmail(email)}`
+}
+
+function buildEmailRateKey(email: string): string {
+  return `auth:signup-send-email:${normalizeOtpEmail(email)}`
+}
+
+function buildIpRateKey(ip: string): string {
+  const normalized = ip.trim()
+  if (normalized.length === 0 || normalized.length > 255 || /[\r\n]/.test(normalized)) {
+    throw new OtpError("invalid_input", "A valid IP address is required")
+  }
+  const digest = createHash("sha256").update(normalized, "utf8").digest("hex")
+  return `auth:signup-send-ip:${digest}`
+}
+
+function computeOtpDigestBuffer(code: string, secret: string): Buffer {
+  return createHmac("sha256", secret).update(code, "utf8").digest()
+}
+
+export function computeOtpDigest(code: string, secret = env.AUTH_OTP_SECRET): string {
+  return computeOtpDigestBuffer(code, secret).toString("hex")
+}
+
+function generateOtp(randomInt: (min: number, max: number) => number): string {
+  return randomInt(0, 1_000_000).toString().padStart(6, "0")
+}
+
+function createChallenge(code: string, secret: string): string {
+  return JSON.stringify({
+    digest: computeOtpDigest(code, secret),
+    attempts: 0,
+    createdAt: Date.now(),
+  })
+}
+
+function parseRedisResult(result: unknown): number {
+  if (Array.isArray(result)) {
+    const value = Number(result[0])
+    return Number.isInteger(value) ? value : NaN
+  }
+  const value = Number(result)
+  return Number.isInteger(value) ? value : NaN
+}
+
+function parseChallenge(raw: string): { digest: string; attempts: number } {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (
+      typeof parsed !== "object"
+      || parsed === null
+      || !("digest" in parsed)
+      || typeof parsed.digest !== "string"
+      || !("attempts" in parsed)
+      || typeof parsed.attempts !== "number"
+    ) {
+      throw new Error("invalid challenge")
+    }
+    return { digest: parsed.digest, attempts: parsed.attempts }
+  } catch {
+    throw new OtpError("expired", "Invalid or expired verification code")
+  }
+}
+
+function assertCodeFormat(code: string): void {
+  if (!/^\d{6}$/.test(code)) {
+    throw new OtpError("invalid_input", "A six-digit verification code is required")
+  }
+}
+
+function assertRedisResult(result: unknown): number {
+  const value = parseRedisResult(result)
+  if (!Number.isInteger(value)) {
+    throw new Error("Redis OTP operation returned an invalid result")
+  }
+  return value
+}
+
+export function createOtpService(dependencies: OtpServiceDependencies = {}) {
+  const redis = dependencies.redis ?? redisClient
+  const emailSender = dependencies.sendEmail ?? sendEmail
+  const secret = dependencies.secret ?? env.AUTH_OTP_SECRET
+  const randomInt = dependencies.randomInt ?? nodeRandomInt
+
+  async function reserveChallenge(
+    script: string,
+    email: string,
+    ip: string,
+    challenge: string,
+  ): Promise<void> {
+    const result = assertRedisResult(await redis.eval(script, {
+      keys: [
+        buildEmailRateKey(email),
+        buildIpRateKey(ip),
+        buildOtpChallengeKey(email),
+        buildResendCooldownKey(email),
+      ],
+      arguments: [
+        String(OTP_MAX_SENDS_PER_EMAIL),
+        String(OTP_MAX_SENDS_PER_IP),
+        String(OTP_RATE_WINDOW_SECONDS),
+        challenge,
+        String(OTP_TTL_SECONDS),
+        String(OTP_RESEND_COOLDOWN_SECONDS),
+      ],
+    }))
+
+    if (result === -2) {
+      throw new OtpError("cooldown", "Please wait before requesting another verification code")
+    }
+    if (result === 0) {
+      throw new OtpError("rate_limited", "Too many verification code requests")
+    }
+    if (result !== 1) {
+      throw new Error("Redis OTP reservation failed")
+    }
+  }
+
+  async function requestSignupOtp(email: string, ip: string): Promise<void> {
+    const normalizedEmail = normalizeOtpEmail(email)
+    const code = generateOtp(randomInt)
+    const challenge = createChallenge(code, secret)
+
+    await reserveChallenge(
+      OTP_REQUEST_SCRIPT,
+      normalizedEmail,
+      ip,
+      challenge,
+    )
+    await emailSender({
+      to: normalizedEmail,
+      ...buildSignupOtpEmail(code),
+    })
+  }
+
+  async function resendSignupOtp(email: string, ip: string): Promise<void> {
+    const normalizedEmail = normalizeOtpEmail(email)
+    const code = generateOtp(randomInt)
+    const challenge = createChallenge(code, secret)
+
+    await reserveChallenge(
+      OTP_RESEND_SCRIPT,
+      normalizedEmail,
+      ip,
+      challenge,
+    )
+    await emailSender({
+      to: normalizedEmail,
+      ...buildSignupOtpEmail(code),
+    })
+  }
+
+  async function verifySignupOtp(email: string, code: string): Promise<void> {
+    const normalizedEmail = normalizeOtpEmail(email)
+    assertCodeFormat(code)
+
+    const challengeKey = buildOtpChallengeKey(normalizedEmail)
+    const rawChallenge = await redis.eval(OTP_READ_SCRIPT, {
+      keys: [challengeKey],
+      arguments: [],
+    })
+    if (typeof rawChallenge !== "string") {
+      throw new OtpError("expired", "Invalid or expired verification code")
+    }
+
+    const challenge = parseChallenge(rawChallenge)
+    const candidateDigest = computeOtpDigestBuffer(code, secret)
+    const storedDigest = Buffer.from(challenge.digest, "hex")
+    const comparableStoredDigest = storedDigest.length === candidateDigest.length
+      ? storedDigest
+      : Buffer.alloc(candidateDigest.length)
+    const matches = storedDigest.length === candidateDigest.length
+      && timingSafeEqual(comparableStoredDigest, candidateDigest)
+
+    const result = assertRedisResult(await redis.eval(OTP_VERIFY_SCRIPT, {
+      keys: [challengeKey],
+      arguments: [
+        candidateDigest.toString("hex"),
+        rawChallenge,
+        matches ? "1" : "0",
+        String(OTP_MAX_ATTEMPTS),
+      ],
+    }))
+
+    if (result === 1) return
+    if (result === -2) {
+      throw new OtpError("locked", "Too many invalid verification attempts")
+    }
+    if (result === -1) {
+      throw new OtpError("expired", "Invalid or expired verification code")
+    }
+    throw new OtpError("invalid", "Invalid verification code")
+  }
+
+  return { requestSignupOtp, verifySignupOtp, resendSignupOtp }
+}
+
+export const OTP_READ_SCRIPT = `
+return redis.call('GET', KEYS[1])
+`
+
+const defaultOtpService = createOtpService()
+
+export const requestSignupOtp = defaultOtpService.requestSignupOtp
+export const verifySignupOtp = defaultOtpService.verifySignupOtp
+export const resendSignupOtp = defaultOtpService.resendSignupOtp
