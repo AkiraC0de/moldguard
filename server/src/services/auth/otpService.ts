@@ -40,7 +40,9 @@ if emailCount >= tonumber(ARGV[1]) or ipCount >= tonumber(ARGV[2]) then
   return 0
 end
 
-redis.call('SET', KEYS[3], ARGV[4], 'EX', ARGV[5])
+if ARGV[7] ~= '1' then
+  redis.call('SET', KEYS[3], ARGV[4], 'EX', ARGV[5])
+end
 redis.call('SET', KEYS[4], '1', 'EX', ARGV[6])
 
 local nextEmailCount = redis.call('INCR', KEYS[1])
@@ -65,7 +67,9 @@ if emailCount >= tonumber(ARGV[1]) or ipCount >= tonumber(ARGV[2]) then
   return 0
 end
 
-redis.call('SET', KEYS[3], ARGV[4], 'EX', ARGV[5])
+if ARGV[7] ~= '1' then
+  redis.call('SET', KEYS[3], ARGV[4], 'EX', ARGV[5])
+end
 redis.call('SET', KEYS[4], '1', 'EX', ARGV[6])
 
 local nextEmailCount = redis.call('INCR', KEYS[1])
@@ -283,6 +287,7 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
     email: string,
     ip: string,
     challenge: string,
+    reservationOnly = false,
   ): Promise<void> {
     const result = assertRedisResult(await redis.eval(script, {
       keys: [
@@ -298,6 +303,7 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
         challenge,
         String(OTP_TTL_SECONDS),
         String(OTP_RESEND_COOLDOWN_SECONDS),
+        reservationOnly ? "1" : "0",
       ],
     }))
 
@@ -369,6 +375,11 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
     await sendReservedChallenge(normalizedEmail, challenge, code)
   }
 
+  async function reserveSignupRequest(email: string, ip: string): Promise<void> {
+    const normalizedEmail = normalizeOtpEmail(email)
+    await reserveChallenge(OTP_REQUEST_SCRIPT, normalizedEmail, ip, "", true)
+  }
+
   async function resendSignupOtp(email: string, ip: string): Promise<void> {
     const normalizedEmail = normalizeOtpEmail(email)
     const code = generateOtp(randomInt)
@@ -381,6 +392,11 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
       challenge,
     )
     await sendReservedChallenge(normalizedEmail, challenge, code)
+  }
+
+  async function reserveSignupResend(email: string, ip: string): Promise<void> {
+    const normalizedEmail = normalizeOtpEmail(email)
+    await reserveChallenge(OTP_RESEND_SCRIPT, normalizedEmail, ip, "", true)
   }
 
   async function verifySignupOtp(email: string, code: string): Promise<void> {
@@ -424,7 +440,13 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
     throw new OtpError("invalid", "Invalid verification code")
   }
 
-  return { requestSignupOtp, verifySignupOtp, resendSignupOtp }
+  return {
+    requestSignupOtp,
+    reserveSignupRequest,
+    verifySignupOtp,
+    resendSignupOtp,
+    reserveSignupResend,
+  }
 }
 
 export const OTP_READ_SCRIPT = `
@@ -434,5 +456,7 @@ return redis.call('GET', KEYS[1])
 const defaultOtpService = createOtpService()
 
 export const requestSignupOtp = defaultOtpService.requestSignupOtp
+export const reserveSignupRequest = defaultOtpService.reserveSignupRequest
 export const verifySignupOtp = defaultOtpService.verifySignupOtp
 export const resendSignupOtp = defaultOtpService.resendSignupOtp
+export const reserveSignupResend = defaultOtpService.reserveSignupResend

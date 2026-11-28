@@ -17,8 +17,10 @@ import type {
 
 export interface AuthOtpService {
   requestSignupOtp(email: string, ip: string): Promise<void>
+  reserveSignupRequest(email: string, ip: string): Promise<void>
   verifySignupOtp(email: string, code: string): Promise<void>
   resendSignupOtp(email: string, ip: string): Promise<void>
+  reserveSignupResend(email: string, ip: string): Promise<void>
 }
 
 export interface AuthControllerDependencies {
@@ -66,6 +68,8 @@ export function createAuthController(dependencies: AuthControllerDependencies) {
       const existingUser = await dependencies.userService.findByEmail(input.email)
       if (existingUser === null) {
         await dependencies.otpService.requestSignupOtp(input.email, clientIp(request))
+      } else {
+        await dependencies.otpService.reserveSignupRequest(input.email, clientIp(request))
       }
       response.status(202).json({
         message: "If the account can be created, a verification code will be sent.",
@@ -93,6 +97,8 @@ export function createAuthController(dependencies: AuthControllerDependencies) {
       const existingUser = await dependencies.userService.findByEmail(input.email)
       if (existingUser === null) {
         await dependencies.otpService.resendSignupOtp(input.email, clientIp(request))
+      } else {
+        await dependencies.otpService.reserveSignupResend(input.email, clientIp(request))
       }
       response.status(202).json({
         message: "If the account can be created, a verification code will be sent.",

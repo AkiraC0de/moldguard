@@ -38,3 +38,16 @@ DONE
 - Self-review was used because the user explicitly prohibited subagent dispatch. The review identified the concurrent-failure race; the compare-and-set retry and regression test were added before the final verification run.
 - A live PostgreSQL/Redis/Gmail integration was not available in the local environment. The route integration fixture is deterministic and offline; production adapters remain the existing Prisma, Redis, Gmail, and session-service integrations.
 - Existing unrelated worktree changes under `docs/` were left untouched.
+
+## Review follow-up fixes
+- Added dedicated signin throttling after body validation: separate Redis-backed IP and normalized-email windows share the existing `rate-limit-redis` store integration, count failed requests, skip successful requests, and return the same generic invalid-credentials body on HTTP 429.
+- Added OTP-service reservation-only request/resend operations. Existing-account signup request and resend now reserve the same per-email/per-IP quotas and cooldowns as unknown emails, without creating a challenge or sending email; the generic 202 response is unchanged.
+- Added a fixed Argon2id dummy-hash verification for missing, suspended, deleted, unverified, and credential-less signin users. No account-state logging or policy change was added.
+- Retried successful credential counter reset with a fresh compare-and-set state after contention, and covered the path with a regression test.
+- Expanded route tests for valid-format wrong OTPs, limiter response behavior, validation-before-limiter ordering, existing-account quota reservations, and dummy verification coverage.
+
+## Follow-up verification
+- `npm --prefix server run test:auth`: passed; 45 tests, 45 passed, 0 failed.
+- `npm --prefix server run build`: passed.
+- `npm --prefix server run test:auth:redis`: skipped; no local Redis test URL was configured, so live Lua verification remains blocked rather than claimed.
+- `git diff --check`: passed.

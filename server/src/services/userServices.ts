@@ -27,6 +27,8 @@ const AUTH_USER_SELECT = {
 
 const AUTH_USER_ID_SELECT = { id: true } as const
 
+const DUMMY_ARGON2ID_PASSWORD_HASH = "$argon2id$v=19$m=65536,t=3,p=4$d0/cwMWGIqlydfY8MPiEyQ$baLM8D5ZuVkDCqYFLNLaN9SrspKkoh1tjJ9hqbwNfJg"
+
 export interface AuthCredentialRecord {
   passwordHash: string
   failedAttempts: number
@@ -304,6 +306,7 @@ export function createUserService(dependencies: {
   async function authenticatePassword(email: string, password: string): Promise<AuthUserRecord> {
     const user = await findByEmail(email)
     if (user === null || !isSupportedUser(user) || user.credential === null) {
+      await verifyPassword(DUMMY_ARGON2ID_PASSWORD_HASH, password)
       throw new InvalidCredentialsError()
     }
 
@@ -320,7 +323,7 @@ export function createUserService(dependencies: {
       throw new InvalidCredentialsError()
     }
 
-    const reset = await database.userCredential.updateMany({
+    let reset = await database.userCredential.updateMany({
       where: {
         userId: user.id,
         failedAttempts: credential.failedAttempts,
@@ -331,9 +334,26 @@ export function createUserService(dependencies: {
         lockedUntil: null,
       },
     })
-    if (reset.count !== 1 && !sameCredentialState(credential, 0, null)) {
-      throw new InvalidCredentialsError()
+    if (reset.count !== 1) {
+      const latestUser = await findByEmail(user.email)
+      if (latestUser === null || !isSupportedUser(latestUser) || latestUser.credential === null) {
+        throw new InvalidCredentialsError()
+      }
+      reset = sameCredentialState(latestUser.credential, 0, null)
+        ? { count: 1 }
+        : await database.userCredential.updateMany({
+          where: {
+            userId: user.id,
+            failedAttempts: latestUser.credential.failedAttempts,
+            lockedUntil: latestUser.credential.lockedUntil,
+          },
+          data: {
+            failedAttempts: 0,
+            lockedUntil: null,
+          },
+        })
     }
+    if (reset.count !== 1) throw new InvalidCredentialsError()
 
     return {
       ...user,

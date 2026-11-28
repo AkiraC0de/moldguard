@@ -15,6 +15,7 @@ import {
   OTP_READ_SCRIPT,
   OTP_REQUEST_SCRIPT,
   OTP_VERIFY_SCRIPT,
+  OtpError,
   createOtpService,
   type OtpRedisClient,
 } from "../services/auth/otpService.js"
@@ -32,6 +33,7 @@ interface StoredUser extends AuthUserRecord {
 class FakeAuthDatabase {
   readonly users: StoredUser[] = []
   transactionCalls = 0
+  failNextCredentialUpdate = false
   private nextId = 1
 
   readonly user = {
@@ -78,6 +80,10 @@ class FakeAuthDatabase {
       return user.credential
     },
     updateMany: async ({ where, data }: { where: { userId: string; failedAttempts?: number; lockedUntil?: Date | null }; data: { failedAttempts?: number; lockedUntil?: Date | null } }) => {
+      if (this.failNextCredentialUpdate) {
+        this.failNextCredentialUpdate = false
+        return { count: 0 }
+      }
       const user = this.users.find(candidate => candidate.id === where.userId)
       if (user === undefined || user.credential === null) return { count: 0 }
       if (where.failedAttempts !== undefined && user.credential.failedAttempts !== where.failedAttempts) return { count: 0 }
@@ -139,7 +145,9 @@ function sameDate(left: Date | null, right: Date | null): boolean {
 
 class FakeOtpService {
   readonly requests: Array<{ email: string; ip: string }> = []
+  readonly reservedRequests: Array<{ email: string; ip: string }> = []
   readonly resends: Array<{ email: string; ip: string }> = []
+  readonly reservedResends: Array<{ email: string; ip: string }> = []
   readonly verifications: Array<{ email: string; code: string }> = []
   acceptedCode = "123456"
 
@@ -147,13 +155,21 @@ class FakeOtpService {
     this.requests.push({ email, ip })
   }
 
+  async reserveSignupRequest(email: string, ip: string): Promise<void> {
+    this.reservedRequests.push({ email, ip })
+  }
+
   async verifySignupOtp(email: string, code: string): Promise<void> {
     this.verifications.push({ email, code })
-    if (code !== this.acceptedCode) throw new Error("invalid code")
+    if (code !== this.acceptedCode) throw new OtpError("invalid", "Invalid verification code")
   }
 
   async resendSignupOtp(email: string, ip: string): Promise<void> {
     this.resends.push({ email, ip })
+  }
+
+  async reserveSignupResend(email: string, ip: string): Promise<void> {
+    this.reservedResends.push({ email, ip })
   }
 }
 
@@ -193,11 +209,13 @@ function createFixture(options: {
   const database = options.database ?? new FakeAuthDatabase()
   const otp = options.otp ?? new FakeOtpService()
   let verificationCalls = 0
+  const verificationHashes: string[] = []
   const userService = options.userService ?? createUserService({
     database: database as unknown as AuthDatabase,
     hashPassword: async () => "argon2id-test-hash",
     verifyPassword: async (hash: string, password: string) => {
       verificationCalls += 1
+      verificationHashes.push(hash)
       return hash === "argon2id-test-hash" && password === "correct-password"
     },
   })
@@ -205,6 +223,7 @@ function createFixture(options: {
     otpService: otp,
     userService,
     createSession: async () => SESSION,
+    signinRateLimiter: (_request, _response, next) => next(),
   }
   return {
     database,
@@ -212,6 +231,7 @@ function createFixture(options: {
     userService,
     dependencies,
     verificationCalls: () => verificationCalls,
+    verificationHashes,
   }
 }
 
@@ -324,6 +344,16 @@ test("signup request uses the same generic response for an existing account", as
   assert.equal(response.status, 202)
   assert.equal(response.body.message, "If the account can be created, a verification code will be sent.")
   assert.equal(fixture.otp.requests.length, 0)
+  assert.equal(fixture.otp.reservedRequests.length, 1)
+})
+
+test("existing-account signup request reserves the OTP quota without sending", async () => {
+  const fixture = createFixture()
+  fixture.database.addUser({ email: "person@example.com", password: "correct-password" })
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/signup/request", signupBody)
+
+  assert.equal(response.status, 202)
+  assert.equal(fixture.otp.reservedRequests.length, 1)
 })
 
 test("signup verification creates user and credential transactionally, then returns a session", async () => {
@@ -365,6 +395,64 @@ test("signup resend normalizes input and delegates to the OTP service", async ()
   assert.deepEqual(fixture.otp.resends[0], { email: "person@example.com", ip: "127.0.0.1" })
 })
 
+test("existing-account signup resend reserves the OTP quota without sending", async () => {
+  const fixture = createFixture()
+  fixture.database.addUser({ email: "person@example.com", password: "correct-password" })
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/signup/resend", {
+    email: " Person@Example.com ",
+  })
+
+  assert.equal(response.status, 202)
+  assert.equal(fixture.otp.reservedResends.length, 1)
+})
+
+test("signup verification returns a generic client error for a valid-format wrong OTP", async () => {
+  const fixture = createFixture()
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/signup/verify", {
+    ...signupBody,
+    code: "654321",
+  })
+
+  assert.equal(response.status, 400)
+  assert.deepEqual(response.body, { error: "Invalid verification code" })
+  assert.equal(fixture.database.users.length, 0)
+})
+
+test("signin route preserves the generic response when its dedicated limiter blocks", async () => {
+  const fixture = createFixture()
+  const blockedDependencies: AuthRouterDependencies = {
+    ...fixture.dependencies,
+    signinRateLimiter: (_request, response) => response.status(429).json({ error: "Invalid email or password" }),
+  }
+  const response = await request(makeApp(blockedDependencies), "POST", "/api/auth/signin", {
+    email: "valid@example.com",
+    password: "wrong-password",
+  })
+
+  assert.equal(response.status, 429)
+  assert.deepEqual(response.body, { error: "Invalid email or password" })
+  assert.equal(fixture.verificationCalls(), 0)
+})
+
+test("signin validates the route body before invoking its limiter", async () => {
+  const fixture = createFixture()
+  let limiterCalls = 0
+  const dependencies: AuthRouterDependencies = {
+    ...fixture.dependencies,
+    signinRateLimiter: (_request, _response, next) => {
+      limiterCalls += 1
+      next()
+    },
+  }
+  const response = await request(makeApp(dependencies), "POST", "/api/auth/signin", {
+    email: "not-an-email",
+    password: "short",
+  })
+
+  assert.equal(response.status, 400)
+  assert.equal(limiterCalls, 0)
+})
+
 test("signin returns a generic error for invalid credentials and account states", async () => {
   const fixture = createFixture()
   fixture.database.addUser({ email: "valid@example.com", password: "correct-password" })
@@ -385,6 +473,32 @@ test("signin returns a generic error for invalid credentials and account states"
     assert.equal(response.status, 401)
     assert.deepEqual(response.body, { error: "Invalid email or password" })
   }
+})
+
+test("signin performs password verification for missing, suspended, deleted, unverified, and credential-less users", async () => {
+  const fixture = createFixture()
+  fixture.database.addUser({ email: "suspended@example.com", status: "suspended", password: "correct-password" })
+  fixture.database.addUser({ email: "deleted@example.com", status: "deleted", password: "correct-password" })
+  fixture.database.addUser({ email: "unverified@example.com", emailVerifiedAt: null, password: "correct-password" })
+  fixture.database.addUser({ email: "credential-less@example.com" })
+
+  const app = makeApp(fixture.dependencies)
+  for (const email of [
+    "missing@example.com",
+    "suspended@example.com",
+    "deleted@example.com",
+    "unverified@example.com",
+    "credential-less@example.com",
+  ]) {
+    const response = await request(app, "POST", "/api/auth/signin", {
+      email,
+      password: "wrong-password",
+    })
+    assert.equal(response.status, 401)
+  }
+  assert.equal(fixture.verificationCalls(), 5)
+  assert.equal(fixture.verificationHashes.length, 5)
+  assert.equal(fixture.verificationHashes.every(hash => hash.startsWith("$argon2id$v=19$")), true)
 })
 
 test("local auth routes complete a signup and signin flow with OTP and database fixtures", async () => {
@@ -487,6 +601,21 @@ test("signin returns a successful session and clears prior failures", async () =
 
   assert.equal(response.status, 200)
   assert.deepEqual(response.body, SESSION)
+  assert.equal(user.credential?.failedAttempts, 0)
+  assert.equal(user.credential?.lockedUntil, null)
+})
+
+test("signin retries the success reset after a concurrent credential update", async () => {
+  const fixture = createFixture()
+  const user = fixture.database.addUser({ email: "reset-race@example.com", password: "correct-password", failedAttempts: 2 })
+  fixture.database.failNextCredentialUpdate = true
+
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/signin", {
+    email: "reset-race@example.com",
+    password: "correct-password",
+  })
+
+  assert.equal(response.status, 200)
   assert.equal(user.credential?.failedAttempts, 0)
   assert.equal(user.credential?.lockedUntil, null)
 })

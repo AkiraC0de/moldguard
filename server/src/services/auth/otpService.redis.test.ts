@@ -51,6 +51,7 @@ test("executes OTP Lua scripts against local Redis", async testContext => {
   const email = `otp-live-${randomUUID()}@example.com`
   const ip = "198.51.100.24"
   const failedEmail = `otp-live-failed-${randomUUID()}@example.com`
+  const existingEmail = `otp-live-existing-${randomUUID()}@example.com`
   const redisKeys = [
     buildOtpChallengeKey(email),
     `auth:signup-resend:${email}`,
@@ -58,6 +59,10 @@ test("executes OTP Lua scripts against local Redis", async testContext => {
     buildOtpChallengeKey(failedEmail),
     `auth:signup-resend:${failedEmail}`,
     `auth:signup-send-email:${failedEmail}`,
+    buildOtpChallengeKey(existingEmail),
+    `auth:signup-resend:${existingEmail}`,
+    `auth:signup-send-email:${existingEmail}`,
+    `auth:signup-send-ip:${createHash("sha256").update("198.51.100.25", "utf8").digest("hex")}`,
     buildIpRateKey(ip),
   ]
 
@@ -99,6 +104,10 @@ test("executes OTP Lua scripts against local Redis", async testContext => {
     assert.equal(await client.get(buildOtpChallengeKey(failedEmail)), null)
     assert.equal(await client.get(`auth:signup-resend:${failedEmail}`), null)
     assert.equal(await client.get(`auth:signup-send-email:${failedEmail}`), "1")
+
+    await service.reserveSignupRequest(existingEmail, "198.51.100.25")
+    assert.equal(await client.get(buildOtpChallengeKey(existingEmail)), null)
+    assert.equal(await client.get(`auth:signup-resend:${existingEmail}`), "1")
   } finally {
     await client.del(redisKeys)
     await client.quit()

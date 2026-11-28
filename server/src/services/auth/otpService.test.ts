@@ -110,11 +110,16 @@ class FakeRedis implements OtpRedisClient {
 
   private reserveRequest(keys: string[], args: string[]): number {
     const [emailRateKey, ipRateKey, challengeKey, cooldownKey] = keys
-    const [emailLimit, ipLimit, windowSeconds, challenge, challengeTtl, cooldownTtl] = args.map(Number)
+    const emailLimit = Number(args[0])
+    const ipLimit = Number(args[1])
+    const windowSeconds = Number(args[2])
+    const challenge = args[3]
+    const challengeTtl = Number(args[4])
+    const cooldownTtl = Number(args[5])
 
     if (this.rateExceeded(emailRateKey, ipRateKey, emailLimit, ipLimit)) return 0
 
-    this.set(challengeKey, args[3], challengeTtl)
+    if (args[6] !== "1") this.set(challengeKey, challenge, challengeTtl)
     this.set(cooldownKey, "1", cooldownTtl)
     this.increment(emailRateKey, windowSeconds)
     this.increment(ipRateKey, windowSeconds)
@@ -123,18 +128,16 @@ class FakeRedis implements OtpRedisClient {
 
   private reserveResend(keys: string[], args: string[]): number {
     const [emailRateKey, ipRateKey, challengeKey, cooldownKey] = keys
-    const [emailLimit, ipLimit, windowSeconds, challengeTtl, cooldownTtl] = [
-      Number(args[0]),
-      Number(args[1]),
-      Number(args[2]),
-      Number(args[4]),
-      Number(args[5]),
-    ]
+    const emailLimit = Number(args[0])
+    const ipLimit = Number(args[1])
+    const windowSeconds = Number(args[2])
+    const challengeTtl = Number(args[4])
+    const cooldownTtl = Number(args[5])
 
     if (this.get(cooldownKey) !== null) return -2
     if (this.rateExceeded(emailRateKey, ipRateKey, emailLimit, ipLimit)) return 0
 
-    this.set(challengeKey, args[3], challengeTtl)
+    if (args[6] !== "1") this.set(challengeKey, args[3], challengeTtl)
     this.set(cooldownKey, "1", cooldownTtl)
     this.increment(emailRateKey, windowSeconds)
     this.increment(ipRateKey, windowSeconds)
@@ -358,6 +361,43 @@ test("applies atomic send limits across repeated requests", async () => {
   )
   assert.equal(emails.length, OTP_MAX_SENDS_PER_EMAIL)
   assert.equal(OTP_MAX_SENDS_PER_IP >= OTP_MAX_SENDS_PER_EMAIL, true)
+})
+
+test("reserves existing-account request quota without creating a challenge or sending email", async () => {
+  const { emails, redis, service } = createFixture()
+  const email = "existing-request@example.com"
+
+  await service.reserveSignupRequest(email, "203.0.113.21")
+
+  assert.equal(emails.length, 0)
+  assert.equal(redis.read(buildOtpChallengeKey(email)), null)
+  assert.equal(redis.read(`auth:signup-resend:${email}`), "1")
+
+  for (let attempt = 1; attempt < OTP_MAX_SENDS_PER_EMAIL; attempt += 1) {
+    await service.reserveSignupRequest(email, `203.0.113.${21 + attempt}`)
+  }
+  await assert.rejects(
+    service.reserveSignupRequest(email, "203.0.113.30"),
+    error => error instanceof OtpError && error.kind === "rate_limited",
+  )
+})
+
+test("reserves existing-account resend quota without sending email and enforces cooldown", async () => {
+  const { emails, redis, service } = createFixture()
+  const email = "existing-resend@example.com"
+
+  await service.reserveSignupResend(email, "203.0.113.22")
+
+  assert.equal(emails.length, 0)
+  assert.equal(redis.read(buildOtpChallengeKey(email)), null)
+  await assert.rejects(
+    service.reserveSignupResend(email, "203.0.113.22"),
+    error => error instanceof OtpError && error.kind === "cooldown",
+  )
+
+  redis.advance(OTP_RESEND_COOLDOWN_SECONDS)
+  await service.reserveSignupResend(email, "203.0.113.22")
+  assert.equal(emails.length, 0)
 })
 
 test("cleans up failed delivery state without releasing send quotas", async () => {

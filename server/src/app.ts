@@ -2,11 +2,14 @@ import express, { type RequestHandler } from "express"
 import cookieParser from "cookie-parser"
 import cors from "cors"
 import helmet from "helmet"
-import authRoutes from "./routes/authRoutes.js"
+import { createDefaultAuthRouter } from "./routes/authRoutes.js"
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js"
 import { env } from "./config/env.js"
 
-export function createApp(rateLimiter: RequestHandler) {
+export function createApp(
+  rateLimiter: RequestHandler,
+  authRoutes = createDefaultAuthRouter(),
+) {
   const app = express()
 
   app.disable("x-powered-by")
