@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Current-state documentation for the MoldGuard Express authentication server.">
+  <title>MoldGuard Server · Current State Guide</title>
+  <style>
+    :root {
+      --bg: #020617;
+      --surface: #0f172a;
+      --surface-2: #172235;
+      --ink: #e5edf7;
+      --muted: #9aa9bd;
+      --faint: #718096;
+      --line: #26354a;
+      --accent: #34d399;
+      --accent-soft: #073b36;
+      --blue: #67b7ff;
+      --blue-soft: #102c49;
+      --amber: #fbbf24;
+      --amber-soft: #3b2c0b;
+      --red: #fb7185;
+      --red-soft: #421b2a;
+      --code: #01040b;
+      --code-ink: #e8eef8;
+      --shadow: 0 14px 34px rgba(0, 0, 0, .24);
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--bg);
+      font: 15px/1.65 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre, .mono, .method, .eyebrow, .source { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; }
+    .shell { display: grid; grid-template-columns: 260px minmax(0, 1fr); max-width: 1500px; margin: 0 auto; }
+    .sidebar {
+      position: sticky; top: 0; height: 100vh; overflow-y: auto;
+      padding: 28px 20px; border-right: 1px solid var(--line); background: rgba(2,6,23,.92);
+    }
+    .brand { display: flex; align-items: center; gap: 11px; margin-bottom: 34px; font-weight: 750; letter-spacing: -.02em; }
+    .brand-mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; color: #fff; background: var(--accent); font-weight: 800; }
+    .brand small { display: block; color: var(--muted); font-size: 11px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; }
+    .nav-label { margin: 22px 10px 7px; color: var(--faint); font-size: 11px; font-weight: 750; letter-spacing: .11em; text-transform: uppercase; }
+    .nav a { display: block; padding: 6px 10px; border-radius: 8px; color: var(--muted); font-size: 13px; }
+    .nav a:hover, .nav a.active { color: var(--accent); background: var(--accent-soft); text-decoration: none; }
+    .main { min-width: 0; }
+    .topbar { position: sticky; top: 0; z-index: 2; display: flex; justify-content: flex-end; padding: 14px 42px; border-bottom: 1px solid var(--line); background: rgba(2,6,23,.88); backdrop-filter: blur(14px); }
+    .search { width: min(300px, 100%); padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--surface); outline: none; }
+    .search:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(52,211,153,.18); }
+    .content { width: min(100%, 1040px); margin: 0 auto; padding: 64px 42px 100px; }
+    .hero { padding: 10px 0 58px; }
+    .eyebrow { color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    h1, h2, h3 { margin: 0; letter-spacing: -.045em; line-height: 1.12; }
+    h1 { max-width: 780px; margin-top: 14px; font-size: clamp(38px, 6vw, 68px); }
+    h2 { margin: 66px 0 18px; font-size: clamp(28px, 4vw, 40px); scroll-margin-top: 80px; }
+    h3 { margin: 28px 0 10px; font-size: 21px; scroll-margin-top: 90px; }
+    p { margin: 0 0 16px; color: var(--muted); }
+    .lede { max-width: 760px; margin-top: 20px; font-size: 19px; line-height: 1.55; }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+    .pill, .badge { display: inline-flex; align-items: center; gap: 6px; width: fit-content; padding: 4px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: var(--surface); font-size: 12px; font-weight: 650; }
+    .pill.green, .badge.green { color: var(--accent); border-color: #17634e; background: var(--accent-soft); }
+    .pill.blue, .badge.blue { color: var(--blue); border-color: #245486; background: var(--blue-soft); }
+    .pill.amber, .badge.amber { color: var(--amber); border-color: #755a16; background: var(--amber-soft); }
+    .notice { display: grid; grid-template-columns: auto 1fr; gap: 12px; margin: 22px 0; padding: 17px 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+    .notice strong { display: block; margin-bottom: 2px; color: var(--ink); }
+    .notice p { margin: 0; font-size: 14px; }
+    .notice .icon { width: 25px; height: 25px; border-radius: 50%; display: grid; place-items: center; color: var(--accent); background: var(--accent-soft); font-weight: 800; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; }
+    .grid.three { grid-template-columns: repeat(3, minmax(0,1fr)); }
+    .card { min-width: 0; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+    .card h3 { margin-top: 0; font-size: 18px; }
+    .card p:last-child { margin-bottom: 0; }
+    .stat { font-size: 28px; font-weight: 750; letter-spacing: -.05em; }
+    .stat-label { color: var(--muted); font-size: 13px; }
+    .route-table { width: 100%; border-collapse: separate; border-spacing: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+    .route-table th, .route-table td { padding: 14px 15px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .route-table tr:last-child td { border-bottom: 0; }
+    .route-table th { color: var(--muted); background: var(--surface-2); font-size: 12px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; }
+    .route-table td:first-child { width: 110px; }
+    .route-table td:nth-child(2) { width: 330px; }
+    .method { display: inline-block; color: var(--blue); font-size: 12px; font-weight: 800; }
+    .path { display: block; margin-top: 3px; color: var(--ink); font: 13px/1.45 "SFMono-Regular", Consolas, monospace; overflow-wrap: anywhere; }
+    .status { white-space: nowrap; color: var(--accent); font: 12px "SFMono-Regular", Consolas, monospace; font-weight: 700; }
+    .flow { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin: 24px 0; }
+    .flow-step { position: relative; padding: 16px 13px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
+    .flow-step:not(:last-child)::after { content: "→"; position: absolute; top: 33px; right: -17px; z-index: 1; color: var(--accent); font-size: 20px; font-weight: 700; }
+    .flow-step b { display: block; margin-bottom: 3px; font-size: 13px; }
+    .flow-step span { display: block; color: var(--muted); font-size: 12px; line-height: 1.45; }
+    pre { position: relative; margin: 16px 0 22px; padding: 18px; overflow-x: auto; border: 1px solid #263247; border-radius: 12px; color: var(--code-ink); background: var(--code); font-size: 12px; line-height: 1.65; box-shadow: var(--shadow); }
+    pre code { color: inherit; }
+    .copy { position: absolute; top: 9px; right: 9px; padding: 5px 8px; border: 1px solid #41506a; border-radius: 6px; color: #b9c7dc; background: #1a2639; cursor: pointer; font-size: 11px; }
+    .copy:hover { color: #fff; border-color: #89a1c4; }
+    .route-detail { margin: 16px 0; padding: 22px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+    .route-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+    .route-title h3 { margin: 0; }
+    .route-detail ul, .route-detail ol { margin: 10px 0 16px; padding-left: 20px; color: var(--muted); }
+    li { margin: 4px 0; }
+    .split { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+    .source { display: inline-block; margin-top: 8px; color: var(--faint); font-size: 11px; }
+    .source:hover { color: var(--accent); }
+    .callout { padding: 14px 16px; border-left: 3px solid var(--blue); border-radius: 0 10px 10px 0; background: var(--blue-soft); }
+    .callout p { margin: 0; font-size: 14px; }
+    .callout.warning { border-color: var(--amber); background: var(--amber-soft); }
+    .diagram { padding: 24px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+    .diagram-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 9px; }
+    .node { padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); color: var(--ink); font-size: 12px; text-align: center; }
+    .node.primary { border-color: #17634e; background: var(--accent-soft); }
+    .arrow { color: var(--accent); font-size: 18px; font-weight: 800; }
+    .two-col-list { columns: 2; column-gap: 32px; }
+    .two-col-list li { break-inside: avoid; }
+    footer { margin-top: 72px; padding-top: 22px; border-top: 1px solid var(--line); color: var(--faint); font-size: 12px; }
+    mark { padding: 0 2px; border-radius: 3px; color: #111827; background: #fbbf24; }
+    @media (max-width: 980px) {
+      .shell { display: block; }
+      .sidebar { position: static; height: auto; padding: 16px 22px; border-right: 0; border-bottom: 1px solid var(--line); }
+      .brand { margin-bottom: 12px; }
+      .nav { display: flex; flex-wrap: wrap; gap: 4px; }
+      .nav-label { display: none; }
+      .nav a { padding: 5px 8px; font-size: 12px; }
+      .topbar { padding: 12px 22px; }
+      .topbar label, .search { width: 100%; }
+      .content { padding: 46px 22px 80px; }
+    }
+    @media (max-width: 700px) {
+      .sidebar { padding: 14px 16px; }
+      .brand { margin-bottom: 14px; }
+      .nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 5px; }
+      .nav a { min-width: 0; padding: 8px 9px; font-size: 12px; }
+      .topbar { padding: 10px 16px; }
+      .content { padding: 36px 16px 64px; }
+      .grid, .grid.three, .split { grid-template-columns: 1fr; }
+      .flow { grid-template-columns: 1fr; }
+      .flow-step:not(:last-child)::after { content: "↓"; top: auto; right: 50%; bottom: -20px; }
+      .route-table { display: block; overflow-x: auto; }
+      .route-table th, .route-table td { min-width: 160px; }
+      .two-col-list { columns: 1; }
+      .lede { font-size: 17px; }
+      .route-detail, .notice, .diagram, .card { padding: 16px; }
+      pre { padding: 15px; font-size: 11px; }
+      h2 { margin-top: 48px; }
+    }
+    @media print {
+      .sidebar, .topbar, .copy { display: none; }
+      .shell { display: block; }
+      .content { width: 100%; padding: 0; }
+      .card, .route-detail, .route-table, .diagram, pre { box-shadow: none; break-inside: avoid; }
+      a { color: inherit; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark">M</span><span>MoldGuard Server<small>current-state guide</small></span></div>
+      <nav class="nav" aria-label="Documentation sections">
+        <div class="nav-label">Overview</div>
+        <a href="#overview">How it works</a>
+        <a href="#request-lifecycle">Request lifecycle</a>
+        <div class="nav-label">Routes</div>
+        <a href="#route-map">Route map</a>
+        <a href="#signup">Signup</a>
+        <a href="#signin">Sign in</a>
+        <a href="#password-reset">Password reset</a>
+        <a href="#sessions">Sessions</a>
+        <div class="nav-label">Internals</div>
+        <a href="#validation">Validation & errors</a>
+        <a href="#security">Security controls</a>
+        <a href="#operations">Operations</a>
+        <a href="#limitations">Limitations</a>
+      </nav>
+    </aside>
+
+    <main class="main">
+      <div class="topbar"><label><span class="sr-only">Search documentation</span><input class="search" type="search" placeholder="Filter this guide…" aria-label="Filter this guide"></label></div>
+      <article class="content">
+        <header class="hero" id="overview">
+          <div class="eyebrow">MoldGuard / server</div>
+          <h1>The authentication server, as it exists today.</h1>
+          <p class="lede">A route-first guide to the Express 5 API in <code>server/</code>. It explains what starts the server, how requests move through middleware, what every current authentication route accepts and returns, and where state is stored.</p>
+          <div class="meta"><span class="pill green">Express 5</span><span class="pill blue">TypeScript + NodeNext</span><span class="pill">Prisma 7 / PostgreSQL</span><span class="pill">Redis-backed state</span></div>
+        </header>
+
+        <div class="notice">
+          <div class="icon">!</div>
+          <div><strong>Scope</strong><p>This documents the current server implementation, not a proposed API. The mobile app is not connected to these routes yet. Source references point into <code>server/src/</code>; the route examples follow <a href="server/README.md">server/README.md</a>.</p></div>
+        </div>
+
+        <section aria-labelledby="at-a-glance">
+          <h2 id="at-a-glance">At a glance</h2>
+          <div class="grid three">
+            <div class="card"><div class="stat">10</div><div class="stat-label">mounted authentication routes</div></div>
+            <div class="card"><div class="stat">POST</div><div class="stat-label">method used by every current route</div></div>
+            <div class="card"><div class="stat">3</div><div class="stat-label">state stores: PostgreSQL, Redis, JWT</div></div>
+          </div>
+          <div class="diagram" style="margin-top:14px">
+            <div class="diagram-row"><div class="node">Client</div><div class="arrow">→</div><div class="node">Helmet + CORS</div><div class="arrow">→</div><div class="node">Global Redis limiter</div><div class="arrow">→</div><div class="node">Body parsers</div><div class="arrow">→</div><div class="node primary">/api/auth router</div><div class="arrow">→</div><div class="node">Error handler</div></div>
+          </div>
+        </section>
+
+        <section aria-labelledby="architecture">
+          <h2 id="architecture">How the server works</h2>
+          <p>The process entry point is <code>server/src/index.ts</code>. Startup is deliberately dependency-first: the process checks PostgreSQL, connects to Redis, pings Redis, and only then starts listening on <code>env.PORT</code>.</p>
+          <div class="flow" aria-label="Server startup flow">
+            <div class="flow-step"><b>1. Load config</b><span>Zod validates environment values and server secrets.</span></div>
+            <div class="flow-step"><b>2. Check PostgreSQL</b><span>Runs <code>SELECT 1</code> through Prisma.</span></div>
+            <div class="flow-step"><b>3. Connect Redis</b><span>Connects and waits for a successful <code>PING</code>.</span></div>
+            <div class="flow-step"><b>4. Build Express</b><span>Creates middleware and mounts <code>/api/auth</code>.</span></div>
+            <div class="flow-step"><b>5. Listen</b><span>Starts the HTTP server and registers SIGINT/SIGTERM cleanup.</span></div>
+          </div>
+          <div class="split">
+            <div class="card"><h3>Database</h3><p>Prisma uses PostgreSQL for users, credentials, and persistent sessions. Passwords are hashed before storage. Refresh tokens are stored as hashes, not plaintext.</p><a class="source" href="server/src/lib/prisma.ts">server/src/lib/prisma.ts</a></div>
+            <div class="card"><h3>Redis</h3><p>Redis backs the shared request limiter, signup/password-reset OTP challenges, resend cooldowns, abuse counters, and short-lived password-reset tokens.</p><a class="source" href="server/src/lib/redis.ts">server/src/lib/redis.ts</a></div>
+          </div>
+        </section>
+
+        <section aria-labelledby="request-lifecycle">
+          <h2 id="request-lifecycle">Request lifecycle</h2>
+          <p>Every request enters the same application pipeline. The order matters: the global limiter runs before body parsing, while route validation runs before a controller is called.</p>
+          <pre><button class="copy" type="button">Copy</button><code>helmet()
+  → cors({ credentials: true, origin: CORS_ORIGIN })
+  → global Redis rate limiter: 300 requests / 15 minutes
+  → express.json({ limit: "100kb" })
+  → express.urlencoded({ extended: false, limit: "20kb" })
+  → cookieParser()
+  → /api/auth router
+      → validateBody(zodSchema)
+      → route-specific middleware, if any
+      → controller
+  → 404 handler
+  → centralized error handler</code></pre>
+          <div class="callout"><p><strong>Important:</strong> <code>authenticate</code> exists as reusable bearer-token middleware, but it is not mounted in <code>app.ts</code> and no protected resource routes exist yet. The current API is an authentication surface, not a full authenticated MoldGuard API.</p></div>
+          <a class="source" href="server/src/app.ts">server/src/app.ts</a>
+          <a class="source" href="server/src/middleware/authenticate.ts">server/src/middleware/authenticate.ts</a>
+        </section>
+
+        <section aria-labelledby="route-map">
+          <h2 id="route-map">Route map</h2>
+          <p>All current routes are mounted under <code>/api/auth</code>. Every route is <code>POST</code> and uses strict Zod object validation. Unknown body fields are rejected.</p>
+          <table class="route-table">
+            <thead><tr><th>Method</th><th>Path</th><th>Purpose</th><th>Success</th></tr></thead>
+            <tbody>
+              <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/signup/request</span></td><td>Reserve signup and send a verification code when appropriate.</td><td><span class="status">202 Accepted</span></td></tr>
+              <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/signup/verify</span></td><td>Consume the signup OTP, create the verified user, and create a session.</td><td><span class="status">201 Created</span></td></tr>
+              <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/signup/resend</span></td><td>Request another signup verification code.</td><td><span class="status">202 Accepted</span></td></tr>
+              <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/signin</span></td><td>Authenticate with email and password.</td><td><span class="status">200 OK</span></td></tr>
+              <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/google</span></td><td>Verify a Google ID token and create a MoldGuard session.</td><td><span class="status">200 OK</span></td></tr>
+              <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/refresh</span></td><td>Rotate a refresh token and issue a new token pair.</td><td><span class="status">200 OK</span></td></tr>
+              <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/logout</span></td><td>Revoke the supplied refresh-token session.</td><td><span class="status">204 No Content</span></td></tr>
+              <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/password-reset/request</span></td><td>Request a password-reset OTP without revealing account existence.</td><td><span class="status">202 Accepted</span></td></tr>
+              <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/password-reset/verify</span></td><td>Consume the OTP and receive a short-lived reset token.</td><td><span class="status">200 OK</span></td></tr>
+              <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/password-reset/confirm</span></td><td>Consume the reset token, save the password, and revoke sessions.</td><td><span class="status">200 OK</span></td></tr>
+            </tbody>
+          </table>
+          <a class="source" href="server/src/routes/authRoutes.ts">server/src/routes/authRoutes.ts</a>
+        </section>
+
+        <section aria-labelledby="signup">
+          <h2 id="signup">Signup and email verification</h2>
+          <p>Signup is a two-step flow. The password is supplied again at verification; the request step does not create the user.</p>
+          <div class="flow">
+            <div class="flow-step"><b>Request</b><span>Validate email, name, password. Reserve/send OTP.</span></div>
+            <div class="flow-step"><b>Email</b><span>Gmail sends a six-digit code.</span></div>
+            <div class="flow-step"><b>Verify</b><span>Atomically verify and consume the OTP.</span></div>
+            <div class="flow-step"><b>Create</b><span>Persist a verified user and password hash.</span></div>
+            <div class="flow-step"><b>Session</b><span>Return access + refresh tokens.</span></div>
+          </div>
+
+          <div class="route-detail" id="signup-request">
+            <div class="route-title"><span class="method">POST</span><h3>/api/auth/signup/request</h3><span class="badge green">202</span></div>
+            <p>Looks up the email. For a new address it requests a signup OTP. For an existing address it reserves the request path instead of exposing whether the account exists. The response is intentionally generic.</p>
+            <pre><button class="copy" type="button">Copy</button><code>{
+  "email": "user@example.com",
+  "displayName": "Example User",
+  "password": "a-password-at-least-8-characters"
+}
+
+// 202
+{ "message": "If the account can be created, a verification code will be sent." }</code></pre>
+          </div>
+
+          <div class="route-detail" id="signup-verify">
+            <div class="route-title"><span class="method">POST</span><h3>/api/auth/signup/verify</h3><span class="badge green">201</span></div>
+            <p>Verifies the six-digit OTP, creates the verified user, creates a persistent session, and returns a token pair.</p>
+            <pre><button class="copy" type="button">Copy</button><code>{
+  "email": "user@example.com",
+  "displayName": "Example User",
+  "password": "a-password-at-least-8-characters",
+  "code": "123456"
+}
+
+// 201
+{ "accessToken": "…", "refreshToken": "…" }</code></pre>
+          </div>
+
+          <div class="route-detail" id="signup-resend">
+            <div class="route-title"><span class="method">POST</span><h3>/api/auth/signup/resend</h3><span class="badge green">202</span></div>
+            <p>Uses the same anti-enumeration shape as the request route. New addresses can receive a replacement OTP; existing addresses are handled through the reservation path.</p>
+            <pre><button class="copy" type="button">Copy</button><code>{ "email": "user@example.com" }
+
+// 202
+{ "message": "If the account can be created, a verification code will be sent." }</code></pre>
+          </div>
+          <a class="source" href="server/src/controllers/authController.ts#L81">server/src/controllers/authController.ts · signup handlers</a>
+        </section>
+
+        <section aria-labelledby="signin">
+          <h2 id="signin">Sign in</h2>
+          <div class="route-detail">
+            <div class="route-title"><span class="method">POST</span><h3>/api/auth/signin</h3><span class="badge green">200</span><span class="badge amber">Redis-limited</span></div>
+            <p>Validates the body, applies two shared Redis-backed limiters, authenticates the password, and creates a new session. Successful requests are not counted against the signin limit.</p>
+            <pre><button class="copy" type="button">Copy</button><code>{
+  "email": "user@example.com",
+  "password": "a-password-at-least-8-characters"
+}
+
+// 200
+{ "accessToken": "…", "refreshToken": "…" }</code></pre>
+            <div class="grid">
+              <div class="card"><h3>IP limiter</h3><p><strong>20 failed requests</strong> per IP in 15 minutes. Successful requests are skipped.</p></div>
+              <div class="card"><h3>Email limiter</h3><p><strong>5 failed requests</strong> per normalized email in 15 minutes. The email is hashed for the Redis key.</p></div>
+            </div>
+          </div>
+          <a class="source" href="server/src/lib/rateLimiter.ts">server/src/lib/rateLimiter.ts</a>
+          <a class="source" href="server/src/services/userServices.ts#L320">server/src/services/userServices.ts · authenticatePassword</a>
+        </section>
+
+        <section aria-labelledby="google">
+          <h2 id="google">Google sign in</h2>
+          <div class="route-detail">
+            <div class="route-title"><span class="method">POST</span><h3>/api/auth/google</h3><span class="badge green">200</span></div>
+            <p>The client completes Google sign-in and sends the resulting ID token. The server verifies the token itself before finding or creating the MoldGuard identity and issuing a session. A Google identity is not automatically linked to an existing email/password account.</p>
+            <pre><button class="copy" type="button">Copy</button><code>{ "idToken": "google-id-token" }
+
+// 200
+{ "accessToken": "…", "refreshToken": "…" }</code></pre>
+            <ul>
+              <li>Issuer must be Google’s accepted issuer.</li>
+              <li>Audience must match the configured <code>GOOGLE_CLIENT_ID</code>.</li>
+              <li>The token must be unexpired and <code>email_verified</code> must be true.</li>
+              <li>The stable Google <code>sub</code> is the provider identity; client-supplied profile fields are not trusted as proof.</li>
+            </ul>
+          </div>
+          <a class="source" href="server/src/services/auth/googleAuthService.ts">server/src/services/auth/googleAuthService.ts</a>
+        </section>
+
+        <section aria-labelledby="password-reset">
+          <h2 id="password-reset">Password reset</h2>
+          <p>Password reset is intentionally split into three requests. The new password is accepted only after the OTP has been verified and a one-time reset token has been issued.</p>
+          <div class="flow">
+            <div class="flow-step"><b>1. Request</b><span>Send or reserve a reset OTP.</span></div>
+            <div class="flow-step"><b>2. Verify</b><span>Consume OTP and issue token.</span></div>
+            <div class="flow-step"><b>3. Confirm</b><span>Consume token and replace password.</span></div>
+            <div class="flow-step"><b>Sessions</b><span>Revoke all active sessions.</span></div>
+            <div class="flow-step"><b>Next</b><span>User signs in again.</span></div>
+          </div>
+          <div class="route-detail">
+            <div class="route-title"><span class="method">POST</span><h3>/api/auth/password-reset/request</h3><span class="badge green">202</span></div>
+            <p>Only active, email-verified users with a password credential receive the actual OTP request. All other cases use a reservation path. The response never says whether the account exists.</p>
+            <pre><button class="copy" type="button"><span>Copy</span></button><code>{ "email": "user@example.com" }
+
+// 202
+{ "message": "If an account exists, a password reset code will be sent." }</code></pre>
+          </div>
+          <div class="route-detail">
+            <div class="route-title"><span class="method">POST</span><h3>/api/auth/password-reset/verify</h3><span class="badge green">200</span></div>
+            <p>Consumes the six-digit OTP, checks that the user is active, verified, and has a password credential, then creates a reset token in Redis.</p>
+            <pre><button class="copy" type="button">Copy</button><code>{
+  "email": "user@example.com",
+  "code": "123456"
+}
+
+// 200
+{ "resetToken": "temporary-reset-token" }</code></pre>
+            <p>The reset token is random, stored by SHA-256 hash, expires after <strong>10 minutes</strong>, and is deleted atomically when consumed.</p>
+          </div>
+          <div class="route-detail">
+            <div class="route-title"><span class="method">POST</span><h3>/api/auth/password-reset/confirm</h3><span class="badge green">200</span></div>
+            <p>Consumes the one-time reset token, hashes the new password, resets failed-login state, and revokes every active session for the user.</p>
+            <pre><button class="copy" type="button">Copy</button><code>{
+  "resetToken": "temporary-reset-token",
+  "newPassword": "a-new-password-at-least-8-characters"
+}
+
+// 200
+{ "message": "Password reset successful. Please sign in again." }</code></pre>
+          </div>
+          <a class="source" href="server/src/services/auth/passwordResetTokenService.ts">server/src/services/auth/passwordResetTokenService.ts</a>
+          <a class="source" href="server/src/controllers/authController.ts#L160">server/src/controllers/authController.ts · password-reset handlers</a>
+        </section>
+
+        <section aria-labelledby="sessions">
+          <h2 id="sessions">Sessions and tokens</h2>
+          <div class="grid">
+            <div class="card"><h3>Access token</h3><p>A signed HS256 JWT. It carries the user subject, issuer, audience, issue time, and expiry. The bearer middleware validates all of these claims.</p><a class="source" href="server/src/services/auth/tokenService.ts">tokenService.ts</a></div>
+            <div class="card"><h3>Refresh token</h3><p>A cryptographically random opaque token. Only its SHA-256 hash is persisted in the user-session table. Refresh rotates it and revokes the old session record.</p><a class="source" href="server/src/services/auth/sessionService.ts">sessionService.ts</a></div>
+          </div>
+          <div class="route-detail">
+            <div class="route-title"><span class="method">POST</span><h3>/api/auth/refresh</h3><span class="badge green">200</span></div>
+            <pre><button class="copy" type="button">Copy</button><code>{ "refreshToken": "moldguard-refresh-token" }
+
+// 200
+{ "accessToken": "…", "refreshToken": "…" }</code></pre>
+            <p>Refresh is a rotation operation, not a token lookup. If a previously revoked token is replayed, the server treats that as a replay signal and revokes the user’s remaining active sessions.</p>
+          </div>
+          <div class="route-detail">
+            <div class="route-title"><span class="method">POST</span><h3>/api/auth/logout</h3><span class="badge green">204</span></div>
+            <pre><button class="copy" type="button">Copy</button><code>{ "refreshToken": "moldguard-refresh-token" }
+
+// 204
+// no response body</code></pre>
+            <p>Logout revokes the session represented by the supplied refresh token. It does not require an access token.</p>
+          </div>
+          <div class="callout warning"><p><strong>Bearer usage:</strong> send an access token to a future protected route with <code>Authorization: Bearer &lt;token&gt;</code>. Today, the route table has no protected resource endpoint to consume it.</p></div>
+        </section>
+
+        <section aria-labelledby="validation">
+          <h2 id="validation">Validation and error handling</h2>
+          <p>Validation happens before controller logic. The schemas normalize email by trimming and lowercasing it, reject unknown keys, and enforce the limits below.</p>
+          <div class="grid">
+            <div class="card"><h3>Shared fields</h3><ul class="two-col-list"><li>Email: valid, max 320 characters</li><li>Password: 8–128 characters</li><li>OTP: exactly six digits</li><li>Display name: 1–100 characters after trim</li><li>Refresh token: 32–512 characters</li><li>Reset token: 32–512 characters</li><li>Google ID token: 20–16,384 characters</li></ul></div>
+            <div class="card"><h3>Response mapping</h3><ul><li><code>400</code> — Zod validation failure or malformed JSON</li><li><code>401</code> — invalid credentials, authentication, or reset token</li><li><code>404</code> — no route matched</li><li><code>409</code> — duplicate database record</li><li><code>413</code> — request body too large</li><li><code>429</code> — rate limit or OTP cooldown</li><li><code>500</code> — unexpected server error</li></ul></div>
+          </div>
+          <pre><button class="copy" type="button">Copy</button><code>// validation failure
+{
+  "error": "Validation failed",
+  "details": [
+    { "path": "email", "message": "Enter a valid email address" }
+  ]
+}
+
+// application error
+{ "error": "Authentication required" }</code></pre>
+          <a class="source" href="server/src/validations/authValidations.ts">server/src/validations/authValidations.ts</a>
+          <a class="source" href="server/src/middleware/errorHandler.ts">server/src/middleware/errorHandler.ts</a>
+        </section>
+
+        <section aria-labelledby="security">
+          <h2 id="security">Security controls</h2>
+          <ul>
+            <li><strong>Helmet</strong> adds common HTTP security headers.</li>
+            <li><strong>CORS</strong> uses the configured origin and allows credentials.</li>
+            <li><strong>Shared rate limiting</strong> uses Redis, so limits are not split between server processes.</li>
+            <li><strong>Signin protection</strong> limits both IP and normalized email, and returns the generic invalid-credentials message.</li>
+            <li><strong>OTP protection</strong> uses Redis TTLs, HMAC-derived OTP digests, cooldowns, and separate abuse counters.</li>
+            <li><strong>Anti-enumeration responses</strong> keep signup and password-reset request responses generic.</li>
+            <li><strong>Token storage</strong> persists refresh-token and password-reset-token hashes rather than raw tokens.</li>
+            <li><strong>Atomic one-time use</strong> makes refresh rotation and reset-token consumption safe against reuse.</li>
+            <li><strong>Password protection</strong> hashes passwords and resets failed-attempt lock state after a successful password reset.</li>
+          </ul>
+          <div class="callout warning"><p><strong>Keep secrets private.</strong> The server requires values such as <code>DATABASE_URL</code>, <code>REDIS_URL</code>, <code>AUTH_OTP_SECRET</code>, <code>JWT_SECRET</code>, and Google credentials through <code>server/.env</code>. Do not commit that file.</p></div>
+        </section>
+
+        <section aria-labelledby="operations">
+          <h2 id="operations">Operations</h2>
+          <div class="grid">
+            <div class="card"><h3>Install and configure</h3><pre><code>cd server
+npm install
+# create server/.env</code></pre></div>
+            <div class="card"><h3>Run</h3><pre><code>npm run dev       # watch mode
+npm run build     # TypeScript build
+npm start         # run dist/index.js</code></pre></div>
+            <div class="card"><h3>Database</h3><pre><code>npx prisma validate
+npx prisma migrate deploy
+npm run prisma:generate</code></pre></div>
+            <div class="card"><h3>Verify</h3><pre><code>npm run check:env
+npm run test:auth
+npm run test:auth:redis</code></pre></div>
+          </div>
+          <p style="margin-top:18px">The optional live Redis test must use a separate <code>TEST_REDIS_URL</code> database. It must not point at the server’s main <code>REDIS_URL</code>.</p>
+        </section>
+
+        <section aria-labelledby="limitations">
+          <h2 id="limitations">Current limitations</h2>
+          <ul>
+            <li>The mobile app is not connected to this authentication API.</li>
+            <li>There are no authenticated user, profile, mold, report, or other domain routes yet.</li>
+            <li>Browser Google OAuth callbacks are not implemented; the client must provide the ID token.</li>
+            <li>Google identities are not automatically linked to existing email/password accounts.</li>
+            <li>Signup emails currently use plain text.</li>
+            <li>There is no public endpoint for arbitrary email sending; Gmail is used internally by signup and reset flows.</li>
+            <li>There is no health endpoint in the current route map. Startup connectivity checks happen before the server listens.</li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="source-of-truth">
+          <h2 id="source-of-truth">Source of truth</h2>
+          <p>For a quick setup and endpoint summary, start with <a href="server/README.md">server/README.md</a>. For exact behavior, the implementation is split across these files:</p>
+          <div class="grid three">
+            <div class="card"><h3>Composition</h3><p><a href="server/src/index.ts">index.ts</a><br><a href="server/src/app.ts">app.ts</a><br><a href="server/src/routes/authRoutes.ts">authRoutes.ts</a></p></div>
+            <div class="card"><h3>HTTP behavior</h3><p><a href="server/src/controllers/authController.ts">authController.ts</a><br><a href="server/src/validations/authValidations.ts">authValidations.ts</a><br><a href="server/src/middleware/errorHandler.ts">errorHandler.ts</a></p></div>
+            <div class="card"><h3>Auth state</h3><p><a href="server/src/services/userServices.ts">userServices.ts</a><br><a href="server/src/services/auth/sessionService.ts">sessionService.ts</a><br><a href="server/src/services/auth/otpService.ts">otpService.ts</a></p></div>
+          </div>
+        </section>
+
+        <footer>Generated for the current MoldGuard server state. Update this guide when routes, middleware order, token contracts, or persistence behavior change.</footer>
+      </article>
+    </main>
+  </div>
+  <script>
+    const search = document.querySelector('.search');
+    const sections = [...document.querySelectorAll('article section, .route-detail')];
+    search.addEventListener('input', () => {
+      const query = search.value.trim().toLowerCase();
+      sections.forEach(section => {
+        section.hidden = query && !section.textContent.toLowerCase().includes(query);
+      });
+    });
+    document.querySelectorAll('.copy').forEach(button => {
+      button.addEventListener('click', async () => {
+        const code = button.parentElement.querySelector('code').innerText;
+        await navigator.clipboard.writeText(code);
+        const original = button.textContent;
+        button.textContent = 'Copied';
+        setTimeout(() => { button.textContent = original; }, 1200);
+      });
+    });
+    const navLinks = [...document.querySelectorAll('.nav a')];
+    const observed = [...document.querySelectorAll('h2[id]')];
+    const observer = new IntersectionObserver(entries => {
+      const visible = entries.filter(entry => entry.isIntersecting).sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+      if (!visible) return;
+      navLinks.forEach(link => link.classList.toggle('active', link.getAttribute('href') === '#' + visible.target.id));
+    }, { rootMargin: '-20% 0px -65% 0px', threshold: [0, .2, .5] });
+    observed.forEach(heading => observer.observe(heading));
+  </script>
+</body>
+</html>

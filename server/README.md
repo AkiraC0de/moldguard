@@ -328,5 +328,5 @@ The live Redis test uses the dedicated `TEST_REDIS_URL` database. It is safe to 
 
 - The mobile app is not connected to the authentication API.
 - Browser Google OAuth callbacks are not implemented.
-- Account linking is not implemented.
+- Account linking is not implemented.  A Google identity is not automatically linked to an existing email/password account.
 - Signup emails currently use plain text.
