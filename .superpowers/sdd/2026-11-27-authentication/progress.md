@@ -36,5 +36,7 @@ Ruling: account deletion policy is documented for future deletion flows, but no 
 
 Task 1: complete (commits 54ac867..8c86502, review clean; validation-check fix addressed).
 Task 2: complete (commits 27243c2..0141130, review clean; replay fix addressed).
-Task 3: complete (commits 0141130..3a57145, tests: npm --prefix server run test:auth → ℹ duration_ms 4878.1483).
+Task 3: complete (commits 3a57145..54f3937, review clean; delivery cleanup and Redis verification path addressed).
 Final review: self-review (no subagent tool); no Critical or Important findings.
+Task 4: complete (commits 54f3937..d68f9ff, tests: npm --prefix server run test:auth → 36 passed, 0 failed).
+Final review: self-review (no subagent tool); the concurrency review finding was fixed with a compare-and-set retry and a regression test.
