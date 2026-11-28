@@ -122,7 +122,7 @@ POST /api/auth/signup/request
 }
 ```
 
-Verify the code:
+Verify the signup code:
 
 ```http
 POST /api/auth/signup/verify
@@ -187,7 +187,20 @@ POST /api/auth/password-reset/request
 }
 ```
 
-Confirm the code and choose a new password:
+Verify the code first:
+
+```http
+POST /api/auth/password-reset/verify
+```
+
+```json
+{
+  "email": "user@example.com",
+  "code": "123456"
+}
+```
+
+The server returns a temporary reset token. Use it on the new-password screen:
 
 ```http
 POST /api/auth/password-reset/confirm
@@ -195,8 +208,7 @@ POST /api/auth/password-reset/confirm
 
 ```json
 {
-  "email": "user@example.com",
-  "code": "123456",
+  "resetToken": "temporary-reset-token",
   "newPassword": "a-new-password-at-least-8-characters"
 }
 ```
@@ -317,5 +329,4 @@ The live Redis test runs only when `OTP_TEST_REDIS_URL` points to a local Redis 
 - The mobile app is not connected to the authentication API.
 - Browser Google OAuth callbacks are not implemented.
 - Account linking is not implemented.
-- Email-change flow is not implemented.
 - Signup emails currently use plain text.

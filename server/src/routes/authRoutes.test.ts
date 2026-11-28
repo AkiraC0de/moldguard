@@ -11,6 +11,7 @@ import {
 } from "../services/userServices.js"
 import { createAuthRouter, type AuthRouterDependencies } from "./authRoutes.js"
 import type { SessionResponse } from "../services/auth/authTypes.js"
+import { AuthenticationError } from "../services/auth/authTypes.js"
 import {
   OTP_READ_SCRIPT,
   OTP_REQUEST_SCRIPT,
@@ -362,20 +363,54 @@ test("password reset request uses the same response for known and unknown emails
 test("password reset confirmation verifies the code and changes the password", async () => {
   const fixture = createFixture()
   const user = fixture.database.addUser({ email: "known@example.com", password: "correct-password" })
-  fixture.dependencies.userService.resetPassword = async () => {
+  fixture.dependencies.userService.resetPasswordById = async () => {
     user.credential = { passwordHash: "new-hash", failedAttempts: 0, lockedUntil: null }
   }
 
-  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/password-reset/confirm", {
+  fixture.dependencies.createPasswordResetToken = async () => "reset-token-value-12345678901234567890"
+  fixture.dependencies.consumePasswordResetToken = async () => ({ userId: user.id })
+  const verifyResponse = await request(makeApp(fixture.dependencies), "POST", "/api/auth/password-reset/verify", {
     email: "known@example.com",
     code: "123456",
+  })
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/password-reset/confirm", {
+    resetToken: "reset-token-value-12345678901234567890",
     newPassword: "new-password",
   })
 
+  assert.equal(verifyResponse.status, 200)
+  assert.deepEqual(verifyResponse.body, { resetToken: "reset-token-value-12345678901234567890" })
   assert.equal(response.status, 200)
   assert.deepEqual(response.body, { message: "Password reset successful. Please sign in again." })
   assert.deepEqual(fixture.otp.resetVerifications, [{ email: "known@example.com", code: "123456" }])
   assert.equal(user.credential?.passwordHash, "new-hash")
+})
+
+test("password reset verification returns a temporary token before password save", async () => {
+  const fixture = createFixture()
+  fixture.database.addUser({ email: "known@example.com", password: "correct-password" })
+  fixture.dependencies.createPasswordResetToken = async () => "reset-token-value-12345678901234567890"
+
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/password-reset/verify", {
+    email: "known@example.com",
+    code: "123456",
+  })
+
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.body, { resetToken: "reset-token-value-12345678901234567890" })
+})
+
+test("invalid reset tokens are rejected before saving a password", async () => {
+  const fixture = createFixture()
+  fixture.dependencies.consumePasswordResetToken = async () => {
+    throw new AuthenticationError("Invalid password reset token")
+  }
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/password-reset/confirm", {
+    resetToken: "invalid-reset-token-value-12345678901234567890",
+    newPassword: "new-password",
+  })
+  assert.equal(response.status, 401)
+  assert.deepEqual(response.body, { error: "Authentication failed" })
 })
 
 test("signup request normalizes input and sends an OTP", async () => {

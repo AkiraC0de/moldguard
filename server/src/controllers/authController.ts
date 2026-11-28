@@ -17,9 +17,12 @@ import type {
   RefreshInput,
   PasswordResetRequestInput,
   PasswordResetConfirmInput,
+  PasswordResetSaveInput,
 } from "../validations/authValidations.js"
 import { refreshSession, revokeSession } from "../services/auth/sessionService.js"
 import { requestPasswordResetOtp, reservePasswordResetRequest, verifyPasswordResetOtp } from "../services/auth/otpService.js"
+import { createPasswordResetTokenService } from "../services/auth/passwordResetTokenService.js"
+import { redisClient } from "../lib/redis.js"
 
 export interface AuthOtpService {
   requestSignupOtp(email: string, ip: string): Promise<void>
@@ -39,6 +42,8 @@ export interface AuthControllerDependencies {
   requestPasswordResetOtp?(email: string, ip: string): Promise<void>
   reservePasswordResetRequest?(email: string, ip: string): Promise<void>
   verifyPasswordResetOtp?(email: string, code: string): Promise<void>
+  createPasswordResetToken?(userId: string): Promise<string>
+  consumePasswordResetToken?(token: string): Promise<{ userId: string }>
 }
 
 function clientIp(request: Request): string {
@@ -165,14 +170,29 @@ export function createAuthController(dependencies: AuthControllerDependencies) {
     }, next)
   }
 
-  const confirmPasswordReset: RequestHandler = (request, response, next) => {
+  const verifyPasswordReset: RequestHandler = (request, response, next) => {
     const input = request.body as PasswordResetConfirmInput
     run(async () => {
       await (dependencies.verifyPasswordResetOtp ?? verifyPasswordResetOtp)(input.email, input.code)
-      await dependencies.userService.resetPassword(input.email, input.newPassword)
+      const user = await dependencies.userService.findByEmail(input.email)
+      if (user === null || user.status !== "active" || user.emailVerifiedAt === null || user.credential === null) {
+        throw new AuthenticationError("Invalid password reset")
+      }
+      const resetToken = await (dependencies.createPasswordResetToken ?? defaultPasswordResetTokenService.createResetToken)(user.id)
+      response.status(200).json({ resetToken })
+    }, next)
+  }
+
+  const savePasswordReset: RequestHandler = (request, response, next) => {
+    const input = request.body as PasswordResetSaveInput
+    run(async () => {
+      const reset = await (dependencies.consumePasswordResetToken ?? defaultPasswordResetTokenService.consumeResetToken)(input.resetToken)
+      await dependencies.userService.resetPasswordById(reset.userId, input.newPassword)
       response.status(200).json({ message: "Password reset successful. Please sign in again." })
     }, next)
   }
 
-  return { requestSignup, verifySignup, resendSignup, signin, google, refresh, logout, requestPasswordReset, confirmPasswordReset }
+  return { requestSignup, verifySignup, resendSignup, signin, google, refresh, logout, requestPasswordReset, verifyPasswordReset, savePasswordReset }
 }
+
+const defaultPasswordResetTokenService = createPasswordResetTokenService({ redis: redisClient })

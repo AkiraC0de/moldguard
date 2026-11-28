@@ -58,6 +58,10 @@ export const passwordResetRequestSchema = z.strictObject({
 export const passwordResetConfirmSchema = z.strictObject({
   email: normalizedEmail,
   code: verificationCode,
+})
+
+export const passwordResetSaveSchema = z.strictObject({
+  resetToken: z.string().trim().min(32).max(512),
   newPassword: password,
 })
 
@@ -69,3 +73,4 @@ export type GoogleInput = z.infer<typeof googleSchema>
 export type RefreshInput = z.infer<typeof refreshSchema>
 export type PasswordResetRequestInput = z.infer<typeof passwordResetRequestSchema>
 export type PasswordResetConfirmInput = z.infer<typeof passwordResetConfirmSchema>
+export type PasswordResetSaveInput = z.infer<typeof passwordResetSaveSchema>

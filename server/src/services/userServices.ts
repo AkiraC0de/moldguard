@@ -46,7 +46,7 @@ export interface AuthUserRecord {
 
 export interface AuthUserRepository {
   findUnique(args: {
-    where: { email: string }
+    where: { email?: string; id?: string }
     select: typeof AUTH_USER_SELECT
   }): Promise<AuthUserRecord | null>
   create(args: {
@@ -111,6 +111,7 @@ export interface UserService {
   createVerifiedUser(input: CreateVerifiedUserInput): Promise<{ id: string }>
   authenticatePassword(email: string, password: string): Promise<AuthUserRecord>
   resetPassword(email: string, newPassword: string): Promise<void>
+  resetPasswordById(userId: string, newPassword: string): Promise<void>
 }
 
 export class AccountConflictError extends Error {
@@ -134,7 +135,7 @@ function createUserRepository(
 ): AuthDatabaseTransaction {
   return {
     user: {
-      findUnique: args => client.user.findUnique(args) as unknown as Promise<AuthUserRecord | null>,
+      findUnique: args => client.user.findUnique(args as Parameters<typeof client.user.findUnique>[0]) as unknown as Promise<AuthUserRecord | null>,
       create: args => client.user.create(args) as unknown as Promise<{ id: string }>,
     },
     userCredential: {
@@ -374,15 +375,11 @@ export function createUserService(dependencies: {
     }
   }
 
-  async function resetPassword(email: string, newPassword: string): Promise<void> {
+  async function resetPasswordById(userId: string, newPassword: string): Promise<void> {
     const passwordHash = await hashPassword(newPassword)
-    const normalizedEmail = email.trim().toLowerCase()
 
     await database.$transaction(async transaction => {
-      const user = await transaction.user.findUnique({
-        where: { email: normalizedEmail },
-        select: AUTH_USER_SELECT,
-      })
+      const user = await transaction.user.findUnique({ where: { id: userId }, select: AUTH_USER_SELECT })
       if (user === null || !isSupportedUser(user)) throw new InvalidCredentialsError()
 
       const updated = await transaction.userCredential.updateMany({
@@ -402,7 +399,13 @@ export function createUserService(dependencies: {
     })
   }
 
-  return { findByEmail, createVerifiedUser, authenticatePassword, resetPassword }
+  async function resetPassword(email: string, newPassword: string): Promise<void> {
+    const user = await findByEmail(email.trim().toLowerCase())
+    if (user === null) throw new InvalidCredentialsError()
+    return resetPasswordById(user.id, newPassword)
+  }
+
+  return { findByEmail, createVerifiedUser, authenticatePassword, resetPassword, resetPasswordById }
 }
 
 const defaultUserService = createUserService()
@@ -411,3 +414,4 @@ export const findUserByEmail = defaultUserService.findByEmail
 export const createVerifiedUser = defaultUserService.createVerifiedUser
 export const authenticatePassword = defaultUserService.authenticatePassword
 export const resetPassword = defaultUserService.resetPassword
+export const resetPasswordById = defaultUserService.resetPasswordById

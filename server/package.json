@@ -9,7 +9,7 @@
     "dev": "tsx watch --env-file=.env ./src/index.ts",
     "build": "tsc",
     "test": "npm run test:auth",
-    "test:auth": "tsx --test src/middleware/authenticate.test.ts src/services/userServices.test.ts src/services/auth/authPrimitives.test.ts src/services/auth/sessionService.test.ts src/services/auth/otpService.test.ts src/services/auth/googleAuthService.test.ts src/routes/authRoutes.test.ts",
+    "test:auth": "tsx --test src/middleware/authenticate.test.ts src/services/userServices.test.ts src/services/auth/passwordResetTokenService.test.ts src/services/auth/authPrimitives.test.ts src/services/auth/sessionService.test.ts src/services/auth/otpService.test.ts src/services/auth/googleAuthService.test.ts src/routes/authRoutes.test.ts",
     "test:auth:redis": "tsx --test src/services/auth/otpService.redis.test.ts",
     "check:env": "tsx ./scripts/check-env-validation.ts",
     "prisma:generate": "prisma generate",

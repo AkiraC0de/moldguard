@@ -15,6 +15,7 @@ import {
   logoutSchema,
   passwordResetRequestSchema,
   passwordResetConfirmSchema,
+  passwordResetSaveSchema,
 } from "../validations/authValidations.js"
 import { validateBody } from "../middleware/validate.js"
 
@@ -50,7 +51,8 @@ export function createAuthRouter(dependencies: AuthRouterDependencies = createDe
   router.post("/refresh", validateBody(refreshSchema), controller.refresh)
   router.post("/logout", validateBody(logoutSchema), controller.logout)
   router.post("/password-reset/request", validateBody(passwordResetRequestSchema), controller.requestPasswordReset)
-  router.post("/password-reset/confirm", validateBody(passwordResetConfirmSchema), controller.confirmPasswordReset)
+  router.post("/password-reset/verify", validateBody(passwordResetConfirmSchema), controller.verifyPasswordReset)
+  router.post("/password-reset/confirm", validateBody(passwordResetSaveSchema), controller.savePasswordReset)
 
   return router
 }
