@@ -215,7 +215,8 @@ test("accepts a valid signup code once and stores only its HMAC digest", async (
 
   assert.equal(emails.length, 1)
   assert.equal(emails[0].to, "person@example.com")
-  assert.equal(emails[0].html, undefined)
+  assert.equal(typeof emails[0].html, "string")
+  assert.match(emails[0].html ?? "", /MOLDGUARD/)
   assert.match(emails[0].text ?? "", /\b\d{6}\b/)
   assert.equal((emails[0].text ?? "").includes("<"), false)
 
@@ -473,7 +474,8 @@ test("sends a plain-text email without logging the OTP", async () => {
     }
   }
 
-  assert.equal(emails[0].html, undefined)
+  assert.equal(typeof emails[0].html, "string")
+  assert.match(emails[0].html ?? "", /MOLDGUARD/)
   assert.match(emails[0].text ?? "", /verification code/)
   assert.equal(output.length, 0)
   assert.equal(output.some(line => line.includes("123456")), false)

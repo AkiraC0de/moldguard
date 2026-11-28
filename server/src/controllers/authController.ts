@@ -166,7 +166,7 @@ export function createAuthController(dependencies: AuthControllerDependencies) {
       } else {
         await (dependencies.reservePasswordResetRequest ?? reservePasswordResetRequest)(input.email, clientIp(request))
       }
-      response.status(202).json({ message: "If an account exists, a password reset code will be sent." })
+      response.status(202).json({ message: "If we found your account, we sent a reset code to your email. Don't see it? Check spam." })
     }, next)
   }
 
