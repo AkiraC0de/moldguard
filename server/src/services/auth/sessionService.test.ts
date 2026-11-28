@@ -71,11 +71,11 @@ class FakeSessionDatabase {
     }
   }
 
-  addSession(userId: string, refreshToken: string, options: { revokedAt?: Date; expiresAt?: Date } = {}): void {
+  addSession(userId: string, refreshToken: string, options: { revokedAt?: Date; expiresAt?: Date; status?: string } = {}): void {
     this.sessions.push({
       id: `session-${this.nextId++}`,
       userId,
-      user: { status: "active" },
+      user: { status: options.status ?? "active" },
       refreshTokenHash: hashRefreshToken(refreshToken),
       expiresAt: options.expiresAt ?? new Date(Date.now() + 60_000),
       revokedAt: options.revokedAt ?? null,
@@ -190,6 +190,19 @@ test("refreshSession rejects an unknown token without changing sessions", async 
   )
 
   assert.deepEqual(database.sessions, before)
+})
+
+test("refreshSession revokes but does not rotate a suspended user's session", async () => {
+  const database = new FakeSessionDatabase()
+  const refreshToken = generateRefreshToken()
+  database.addSession("user-1", refreshToken, { status: "suspended" })
+
+  await assert.rejects(
+    refreshSessionWithDatabase(database as unknown as SessionDatabase, refreshToken, {}),
+    error => error instanceof AuthenticationError && error.message === "Invalid refresh token",
+  )
+
+  assert.notEqual(getSession(database, refreshToken).revokedAt, null)
 })
 
 test("revokeSession revokes a matching session and is idempotent for logout", async () => {

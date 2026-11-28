@@ -268,7 +268,7 @@ async function request(app: Express, method: string, path: string, body: unknown
     })
     return {
       status: response.status,
-      body: await response.json() as Record<string, unknown>,
+      body: response.status === 204 ? {} : await response.json() as Record<string, unknown>,
     }
   })
 }
@@ -451,6 +451,56 @@ test("signin validates the route body before invoking its limiter", async () => 
 
   assert.equal(response.status, 400)
   assert.equal(limiterCalls, 0)
+})
+
+test("Google signin delegates the ID token and returns a session", async () => {
+  const fixture = createFixture()
+  let receivedToken = ""
+  const dependencies: AuthRouterDependencies = {
+    ...fixture.dependencies,
+    authenticateGoogle: async idToken => {
+      receivedToken = idToken
+      return SESSION
+    },
+  }
+
+  const response = await request(makeApp(dependencies), "POST", "/api/auth/google", {
+    idToken: "google-id-token-test-value-123456",
+  })
+
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.body, SESSION)
+  assert.equal(receivedToken, "google-id-token-test-value-123456")
+})
+
+test("refresh and logout routes validate and delegate the refresh token", async () => {
+  const fixture = createFixture()
+  const refreshTokens: string[] = []
+  const dependencies: AuthRouterDependencies = {
+    ...fixture.dependencies,
+    refreshSession: async refreshToken => {
+      refreshTokens.push(refreshToken)
+      return SESSION
+    },
+    revokeSession: async refreshToken => {
+      refreshTokens.push(`logout:${refreshToken}`)
+    },
+  }
+
+  const refreshed = await request(makeApp(dependencies), "POST", "/api/auth/refresh", {
+    refreshToken: "refresh-token-value-12345678901234567890",
+  })
+  const loggedOut = await request(makeApp(dependencies), "POST", "/api/auth/logout", {
+    refreshToken: "refresh-token-value-12345678901234567890",
+  })
+
+  assert.equal(refreshed.status, 200)
+  assert.deepEqual(refreshed.body, SESSION)
+  assert.equal(loggedOut.status, 204)
+  assert.deepEqual(refreshTokens, [
+    "refresh-token-value-12345678901234567890",
+    "logout:refresh-token-value-12345678901234567890",
+  ])
 })
 
 test("signin returns a generic error for invalid credentials and account states", async () => {
