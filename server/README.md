@@ -1,0 +1,291 @@
+# MoldGuard Server
+
+The backend API for MoldGuard.
+
+It currently provides:
+
+- Account signup and email verification
+- Email/password sign-in
+- Google sign-in
+- Session refresh and logout
+- Verification emails through Gmail
+- Database and Redis connections
+
+The mobile app is not connected to these routes yet.
+
+## Setup
+
+### Requirements
+
+- Node.js and npm
+- PostgreSQL
+- Redis
+- Google OAuth credentials
+- A Gmail account authorized to send email
+
+### Install
+
+```bash
+cd server
+npm install
+```
+
+### Configure the server
+
+Create `server/.env`:
+
+```env
+NODE_ENV=development
+PORT=3000
+CORS_ORIGIN=http://localhost:8081
+
+DATABASE_URL=postgresql://user:password@host:5432/database?schema=public
+NEON_URI=postgresql://user:password@host:5432/database?schema=public
+REDIS_URL=redis://localhost:6379
+
+AUTH_OTP_SECRET=replace-with-a-random-secret-at-least-32-characters
+JWT_SECRET=replace-with-a-random-secret-at-least-32-characters
+
+GOOGLE_CLIENT_ID=your-google-client-id
+GOOGLE_CLIENT_SECRET=your-google-client-secret
+GOOGLE_EMAIL=your-sender@gmail.com
+GOOGLE_REDIRECT_URI=your-registered-google-redirect-uri
+GOOGLE_GMAIL_REFRESH_TOKEN=your-gmail-refresh-token
+```
+
+Keep `.env` private. Do not commit or share it.
+
+## Database
+
+Check the database setup:
+
+```bash
+npx prisma validate
+```
+
+Apply the existing database changes:
+
+```bash
+npx prisma migrate deploy
+```
+
+Generate the database client after schema changes:
+
+```bash
+npm run prisma:generate
+```
+
+## Run the server
+
+Development mode:
+
+```bash
+npm run dev
+```
+
+Build:
+
+```bash
+npm run build
+```
+
+Run the build:
+
+```bash
+npm start
+```
+
+The server checks the database and Redis connection before accepting requests.
+
+## Authentication API
+
+All authentication routes start with:
+
+```text
+/api/auth
+```
+
+### Sign up
+
+Request a verification code:
+
+```http
+POST /api/auth/signup/request
+```
+
+```json
+{
+  "email": "user@example.com",
+  "displayName": "Example User",
+  "password": "a-password-at-least-8-characters"
+}
+```
+
+Verify the code:
+
+```http
+POST /api/auth/signup/verify
+```
+
+```json
+{
+  "email": "user@example.com",
+  "displayName": "Example User",
+  "password": "a-password-at-least-8-characters",
+  "code": "123456"
+}
+```
+
+Request another code:
+
+```http
+POST /api/auth/signup/resend
+```
+
+```json
+{
+  "email": "user@example.com"
+}
+```
+
+A successful signup returns:
+
+```json
+{
+  "accessToken": "...",
+  "refreshToken": "..."
+}
+```
+
+### Sign in with email and password
+
+```http
+POST /api/auth/signin
+```
+
+```json
+{
+  "email": "user@example.com",
+  "password": "a-password-at-least-8-characters"
+}
+```
+
+A successful sign-in returns a new session.
+
+### Sign in with Google
+
+The client completes Google sign-in first, then sends the Google ID token:
+
+```http
+POST /api/auth/google
+```
+
+```json
+{
+  "idToken": "google-id-token"
+}
+```
+
+The server checks the token before signing the user in or creating a new account.
+
+Google is not automatically linked to an existing email/password account.
+
+### Refresh a session
+
+```http
+POST /api/auth/refresh
+```
+
+```json
+{
+  "refreshToken": "moldguard-refresh-token"
+}
+```
+
+The server returns a new access token and refresh token.
+
+### Log out
+
+```http
+POST /api/auth/logout
+```
+
+```json
+{
+  "refreshToken": "moldguard-refresh-token"
+}
+```
+
+A successful logout returns HTTP `204`.
+
+### Use an access token
+
+Send the access token with protected requests:
+
+```http
+Authorization: Bearer access-token
+```
+
+## Email sending
+
+Signup verification emails are sent through Gmail automatically.
+
+For other server-generated emails, use the internal sender:
+
+```ts
+import { sendEmail } from "./src/services/gmailService.js"
+
+await sendEmail({
+  to: "recipient@example.com",
+  subject: "Your MoldGuard message",
+  text: "Message body",
+})
+```
+
+There is no public endpoint for sending arbitrary email.
+
+## Common responses
+
+Invalid request data returns HTTP `400`:
+
+```json
+{
+  "error": "Validation failed",
+  "details": []
+}
+```
+
+Invalid authentication returns HTTP `401`.
+
+Too many requests returns HTTP `429`.
+
+## Testing
+
+Run the server tests:
+
+```bash
+npm run test:auth
+```
+
+Check the required authentication secrets without printing them:
+
+```bash
+npm run check:env
+```
+
+Run the optional live Redis test:
+
+```bash
+npm run test:auth:redis
+```
+
+The live Redis test runs only when `OTP_TEST_REDIS_URL` points to a local Redis instance. Without it, the test is skipped.
+
+## Current limitations
+
+- The mobile app is not connected to the authentication API.
+- Browser Google OAuth callbacks are not implemented.
+- Account linking is not implemented.
+- Password reset is not implemented.
+- Email-change flow is not implemented.
+- Signup emails currently use plain text.
