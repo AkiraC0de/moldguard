@@ -10,6 +10,7 @@
     "build": "tsc",
     "test": "npm run test:auth",
     "test:auth": "tsx --test src/services/auth/authPrimitives.test.ts src/services/auth/sessionService.test.ts src/services/auth/otpService.test.ts",
+    "test:auth:redis": "tsx --test src/services/auth/otpService.redis.test.ts",
     "check:env": "tsx ./scripts/check-env-validation.ts",
     "prisma:generate": "prisma generate",
     "start": "node ./dist/index.js"

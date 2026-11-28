@@ -8,6 +8,7 @@ import {
   OTP_MAX_SENDS_PER_IP,
   OTP_RATE_WINDOW_SECONDS,
   OTP_RESEND_COOLDOWN_SECONDS,
+  OTP_CLEANUP_SCRIPT,
   OTP_REQUEST_SCRIPT,
   OTP_RESEND_SCRIPT,
   OTP_READ_SCRIPT,
@@ -45,6 +46,9 @@ class FakeRedis implements OtpRedisClient {
     if (script === OTP_REQUEST_SCRIPT) {
       return this.reserveRequest(keys, args)
     }
+    if (script === OTP_CLEANUP_SCRIPT) {
+      return this.cleanup(keys, args)
+    }
     if (script === OTP_RESEND_SCRIPT) {
       return this.reserveResend(keys, args)
     }
@@ -79,6 +83,7 @@ class FakeRedis implements OtpRedisClient {
     this.values.delete(key)
   }
 
+
   private increment(key: string, windowSeconds: number): void {
     const previous = Number(this.get(key) ?? "0")
     const existing = this.values.get(key)
@@ -91,6 +96,16 @@ class FakeRedis implements OtpRedisClient {
   private rateExceeded(emailRateKey: string, ipRateKey: string, emailLimit: number, ipLimit: number): boolean {
     return Number(this.get(emailRateKey) ?? "0") >= emailLimit
       || Number(this.get(ipRateKey) ?? "0") >= ipLimit
+  }
+
+  private cleanup(keys: string[], args: string[]): number {
+    const raw = this.get(keys[0])
+    if (raw === null) return 0
+    const challenge = JSON.parse(raw) as { reservationId?: string }
+    if (challenge.reservationId !== args[0]) return 0
+    this.delete(keys[0])
+    this.delete(keys[1])
+    return 1
   }
 
   private reserveRequest(keys: string[], args: string[]): number {
@@ -131,23 +146,31 @@ class FakeRedis implements OtpRedisClient {
     const raw = this.get(challengeKey)
     if (raw === null) return [-1, "", 0]
 
-    const challenge = JSON.parse(raw) as { digest: string; attempts: number; createdAt?: number }
-    const snapshot = JSON.parse(args[1]) as { digest: string; createdAt?: number }
-    if (challenge.digest !== snapshot.digest || challenge.createdAt !== snapshot.createdAt) {
+    const challenge = JSON.parse(raw) as {
+      digest: string
+      attempts: number
+      createdAt?: number
+      reservationId?: string
+    }
+    const snapshot = JSON.parse(args[0]) as {
+      createdAt?: number
+      reservationId?: string
+    }
+    if (challenge.reservationId !== snapshot.reservationId || challenge.createdAt !== snapshot.createdAt) {
       return [-3, "", 0]
     }
-    if (challenge.attempts >= Number(args[3])) {
+    if (challenge.attempts >= Number(args[2])) {
       this.delete(challengeKey)
       return [-2, challenge.digest, challenge.attempts]
     }
 
-    if (args[2] === "1" && args[0] === challenge.digest) {
+    if (args[1] === "1") {
       this.delete(challengeKey)
       return [1, challenge.digest, challenge.attempts]
     }
 
     const attempts = challenge.attempts + 1
-    if (attempts >= Number(args[3])) {
+    if (attempts >= Number(args[2])) {
       this.delete(challengeKey)
       return [-2, challenge.digest, attempts]
     }
@@ -195,11 +218,11 @@ test("accepts a valid signup code once and stores only its HMAC digest", async (
   const rawChallenge = redis.read(buildOtpChallengeKey("person@example.com"))
   assert.notEqual(rawChallenge, null)
   assert.equal(rawChallenge!.includes("123456"), false)
-  assert.deepEqual(JSON.parse(rawChallenge!), {
-    digest: computeOtpDigest("123456", TEST_SECRET),
-    attempts: 0,
-    createdAt: JSON.parse(rawChallenge!).createdAt,
-  })
+  const storedChallenge = JSON.parse(rawChallenge!)
+  assert.equal(storedChallenge.digest, computeOtpDigest("123456", TEST_SECRET))
+  assert.equal(storedChallenge.attempts, 0)
+  assert.equal(typeof storedChallenge.createdAt, "number")
+  assert.equal(typeof storedChallenge.reservationId, "string")
 
   await service.verifySignupOtp(email, "123456")
   await assert.rejects(
@@ -337,21 +360,80 @@ test("applies atomic send limits across repeated requests", async () => {
   assert.equal(OTP_MAX_SENDS_PER_IP >= OTP_MAX_SENDS_PER_EMAIL, true)
 })
 
+test("cleans up failed delivery state without releasing send quotas", async () => {
+  const redis = new FakeRedis()
+  const emails: EmailMessage[] = []
+  const service = createOtpService({
+    redis,
+    secret: TEST_SECRET,
+    randomInt: () => 123456,
+    sendEmail: async message => {
+      emails.push(message)
+      throw new Error("sender unavailable")
+    },
+  })
+  const email = "delivery-failure@example.com"
+
+  for (let attempt = 0; attempt < OTP_MAX_SENDS_PER_EMAIL; attempt += 1) {
+    await assert.rejects(
+      service.requestSignupOtp(email, "203.0.113.19"),
+      error => error instanceof Error && error.message === "sender unavailable",
+    )
+    assert.equal(redis.read(buildOtpChallengeKey(email)), null)
+  }
+
+  await assert.rejects(
+    service.requestSignupOtp(email, "203.0.113.19"),
+    error => error instanceof OtpError && error.kind === "rate_limited",
+  )
+  assert.equal(emails.length, OTP_MAX_SENDS_PER_EMAIL)
+})
+
+test("rejects malformed email input before reserving Redis state", async () => {
+  const redis = new FakeRedis()
+  let evalCalls = 0
+  const originalEval = redis.eval.bind(redis)
+  redis.eval = async (...args) => {
+    evalCalls += 1
+    return originalEval(...args)
+  }
+  const service = createOtpService({
+    redis,
+    secret: TEST_SECRET,
+    randomInt: () => 123456,
+    sendEmail: async () => undefined,
+  })
+
+  await assert.rejects(
+    service.requestSignupOtp("not-an-email", "203.0.113.20"),
+    error => error instanceof OtpError && error.kind === "invalid_input",
+  )
+  assert.equal(evalCalls, 0)
+})
+
 test("sends a plain-text email without logging the OTP", async () => {
   const { emails, service } = createFixture()
   const output: string[] = []
-  const originalLog = console.log
-  console.log = (...args: unknown[]) => {
-    output.push(args.map(String).join(" "))
+  const methods = ["debug", "error", "info", "log", "warn"] as const
+  const originals = Object.fromEntries(
+    methods.map(method => [method, console[method]]),
+  ) as Record<(typeof methods)[number], (...args: unknown[]) => void>
+  for (const method of methods) {
+    console[method] = (...args: unknown[]) => {
+      output.push(`${method}: ${args.map(String).join(" ")}`)
+    }
   }
 
   try {
     await service.requestSignupOtp("no-log@example.com", "203.0.113.16")
   } finally {
-    console.log = originalLog
+    for (const method of methods) {
+      console[method] = originals[method]
+    }
   }
 
   assert.equal(emails[0].html, undefined)
   assert.match(emails[0].text ?? "", /verification code/)
   assert.equal(output.length, 0)
+  assert.equal(output.some(line => line.includes("123456")), false)
 })

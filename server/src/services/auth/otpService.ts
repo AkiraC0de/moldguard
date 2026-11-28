@@ -2,8 +2,10 @@ import {
   createHash,
   createHmac,
   randomInt as nodeRandomInt,
+  randomUUID,
   timingSafeEqual,
 } from "node:crypto"
+import { z } from "zod"
 import { env } from "../../config/env.js"
 import {
   OTP_MAX_ATTEMPTS,
@@ -17,6 +19,19 @@ export const OTP_RESEND_COOLDOWN_SECONDS = 60
 export const OTP_RATE_WINDOW_SECONDS = 60 * 60
 export const OTP_MAX_SENDS_PER_EMAIL = 5
 export const OTP_MAX_SENDS_PER_IP = 20
+
+export const OTP_CLEANUP_SCRIPT = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  return 0
+end
+local challenge = cjson.decode(raw)
+if challenge.reservationId ~= ARGV[1] then
+  return 0
+end
+redis.call('DEL', KEYS[1], KEYS[2])
+return 1
+`
 
 export const OTP_REQUEST_SCRIPT = `
 local emailCount = tonumber(redis.call('GET', KEYS[1]) or '0')
@@ -67,7 +82,7 @@ return 1
 /**
  * The read, fixed-length comparison, and this conditional mutation together
  * implement verify-and-consume. The script is the final atomic gate: it only
- * consumes the exact challenge snapshot that was compared by the caller.
+ * mutates the exact challenge snapshot that was compared by the caller.
  */
 export const OTP_VERIFY_SCRIPT = `
 local raw = redis.call('GET', KEYS[1])
@@ -76,19 +91,19 @@ if not raw then
 end
 
 local challenge = cjson.decode(raw)
-local snapshot = cjson.decode(ARGV[2])
-if challenge.digest ~= snapshot.digest or challenge.createdAt ~= snapshot.createdAt then
+local snapshot = cjson.decode(ARGV[1])
+if challenge.reservationId ~= snapshot.reservationId or challenge.createdAt ~= snapshot.createdAt then
   return {-3, 0}
 end
 
 local attempts = tonumber(challenge.attempts or 0)
-local maxAttempts = tonumber(ARGV[4])
+local maxAttempts = tonumber(ARGV[3])
 if attempts >= maxAttempts then
   redis.call('DEL', KEYS[1])
   return {-2, attempts}
 end
 
-if ARGV[3] == '1' and ARGV[1] == challenge.digest then
+if ARGV[2] == '1' then
   redis.call('DEL', KEYS[1])
   return {1, attempts}
 end
@@ -126,6 +141,8 @@ export interface OtpServiceDependencies {
   randomInt?: (min: number, max: number) => number
 }
 
+const otpEmailSchema = z.email()
+
 export type OtpErrorKind =
   | "invalid"
   | "expired"
@@ -142,8 +159,16 @@ export class OtpError extends Error {
 }
 
 export function normalizeOtpEmail(email: string): string {
+  if (typeof email !== "string") {
+    throw new OtpError("invalid_input", "A valid email address is required")
+  }
   const normalized = email.trim().toLowerCase()
-  if (normalized.length === 0 || normalized.length > 320 || /[\r\n]/.test(normalized)) {
+  if (
+    normalized.length === 0
+    || normalized.length > 320
+    || /[\r\n]/.test(normalized)
+    || !otpEmailSchema.safeParse(normalized).success
+  ) {
     throw new OtpError("invalid_input", "A valid email address is required")
   }
   return normalized
@@ -187,6 +212,7 @@ function createChallenge(code: string, secret: string): string {
     digest: computeOtpDigest(code, secret),
     attempts: 0,
     createdAt: Date.now(),
+    reservationId: randomUUID(),
   })
 }
 
@@ -199,7 +225,12 @@ function parseRedisResult(result: unknown): number {
   return Number.isInteger(value) ? value : NaN
 }
 
-function parseChallenge(raw: string): { digest: string; attempts: number } {
+function parseChallenge(raw: string): {
+  digest: string
+  attempts: number
+  createdAt: number
+  reservationId: string
+} {
   try {
     const parsed: unknown = JSON.parse(raw)
     if (
@@ -209,10 +240,19 @@ function parseChallenge(raw: string): { digest: string; attempts: number } {
       || typeof parsed.digest !== "string"
       || !("attempts" in parsed)
       || typeof parsed.attempts !== "number"
+      || !("createdAt" in parsed)
+      || typeof parsed.createdAt !== "number"
+      || !("reservationId" in parsed)
+      || typeof parsed.reservationId !== "string"
     ) {
       throw new Error("invalid challenge")
     }
-    return { digest: parsed.digest, attempts: parsed.attempts }
+    return {
+      digest: parsed.digest,
+      attempts: parsed.attempts,
+      createdAt: parsed.createdAt,
+      reservationId: parsed.reservationId,
+    }
   } catch {
     throw new OtpError("expired", "Invalid or expired verification code")
   }
@@ -272,6 +312,49 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
     }
   }
 
+  async function cleanupFailedDelivery(email: string, challenge: string): Promise<void> {
+    const parsedChallenge: unknown = JSON.parse(challenge)
+    if (
+      typeof parsedChallenge !== "object"
+      || parsedChallenge === null
+      || !("reservationId" in parsedChallenge)
+      || typeof parsedChallenge.reservationId !== "string"
+    ) {
+      throw new Error("Invalid OTP challenge reservation")
+    }
+
+    const result = assertRedisResult(await redis.eval(OTP_CLEANUP_SCRIPT, {
+      keys: [buildOtpChallengeKey(email), buildResendCooldownKey(email)],
+      arguments: [parsedChallenge.reservationId],
+    }))
+    if (result !== 0 && result !== 1) {
+      throw new Error("Redis OTP cleanup returned an invalid result")
+    }
+  }
+
+  async function sendReservedChallenge(
+    email: string,
+    challenge: string,
+    code: string,
+  ): Promise<void> {
+    try {
+      await emailSender({
+        to: email,
+        ...buildSignupOtpEmail(code),
+      })
+    } catch (deliveryError) {
+      try {
+        await cleanupFailedDelivery(email, challenge)
+      } catch (cleanupError) {
+        throw new AggregateError(
+          [deliveryError, cleanupError],
+          "OTP delivery failed and challenge cleanup failed",
+        )
+      }
+      throw deliveryError
+    }
+  }
+
   async function requestSignupOtp(email: string, ip: string): Promise<void> {
     const normalizedEmail = normalizeOtpEmail(email)
     const code = generateOtp(randomInt)
@@ -283,10 +366,7 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
       ip,
       challenge,
     )
-    await emailSender({
-      to: normalizedEmail,
-      ...buildSignupOtpEmail(code),
-    })
+    await sendReservedChallenge(normalizedEmail, challenge, code)
   }
 
   async function resendSignupOtp(email: string, ip: string): Promise<void> {
@@ -300,10 +380,7 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
       ip,
       challenge,
     )
-    await emailSender({
-      to: normalizedEmail,
-      ...buildSignupOtpEmail(code),
-    })
+    await sendReservedChallenge(normalizedEmail, challenge, code)
   }
 
   async function verifySignupOtp(email: string, code: string): Promise<void> {
@@ -331,7 +408,6 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
     const result = assertRedisResult(await redis.eval(OTP_VERIFY_SCRIPT, {
       keys: [challengeKey],
       arguments: [
-        candidateDigest.toString("hex"),
         rawChallenge,
         matches ? "1" : "0",
         String(OTP_MAX_ATTEMPTS),
