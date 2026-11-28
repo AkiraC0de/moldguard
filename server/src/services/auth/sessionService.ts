@@ -14,6 +14,11 @@ const SESSION_SELECT = {
   userId: true,
   expiresAt: true,
   revokedAt: true,
+  user: {
+    select: {
+      status: true,
+    },
+  },
 } as const
 
 const HISTORICAL_SESSION_SELECT = {
@@ -26,6 +31,7 @@ type SessionRecord = {
   userId: string
   expiresAt: Date
   revokedAt: Date | null
+  user: { status: string }
 }
 
 type HistoricalSession = {
@@ -158,6 +164,14 @@ export async function refreshSessionWithDatabase(
 
     if (!session) {
       await revokeSessionsAfterReplay(transaction, refreshTokenHash, now)
+      return { kind: "invalid" as const }
+    }
+
+    if (session.user.status !== "active") {
+      await transaction.userSession.updateMany({
+        where: { id: session.id, revokedAt: null },
+        data: { revokedAt: now },
+      })
       return { kind: "invalid" as const }
     }
 

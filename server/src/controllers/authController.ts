@@ -13,7 +13,10 @@ import type {
   SignupResendInput,
   SignupVerifyInput,
   SigninInput,
+  GoogleInput,
+  RefreshInput,
 } from "../validations/authValidations.js"
+import { refreshSession, revokeSession } from "../services/auth/sessionService.js"
 
 export interface AuthOtpService {
   requestSignupOtp(email: string, ip: string): Promise<void>
@@ -27,6 +30,9 @@ export interface AuthControllerDependencies {
   otpService: AuthOtpService
   userService: UserService
   createSession(userId: string, metadata: SessionMetadata): Promise<SessionResponse>
+  authenticateGoogle?(idToken: string, metadata: SessionMetadata): Promise<SessionResponse>
+  refreshSession?(refreshToken: string, metadata: SessionMetadata): Promise<SessionResponse>
+  revokeSession?(refreshToken: string): Promise<void>
 }
 
 function clientIp(request: Request): string {
@@ -115,5 +121,30 @@ export function createAuthController(dependencies: AuthControllerDependencies) {
     }, next)
   }
 
-  return { requestSignup, verifySignup, resendSignup, signin }
+  const google: RequestHandler = (request, response, next) => {
+    const input = request.body as GoogleInput
+    run(async () => {
+      if (!dependencies.authenticateGoogle) throw new AuthenticationError("Google authentication is unavailable")
+      const session = await dependencies.authenticateGoogle(input.idToken, sessionMetadata(request))
+      response.status(200).json(session)
+    }, next)
+  }
+
+  const refresh: RequestHandler = (request, response, next) => {
+    const input = request.body as RefreshInput
+    run(async () => {
+      const session = await (dependencies.refreshSession ?? refreshSession)(input.refreshToken, sessionMetadata(request))
+      response.status(200).json(session)
+    }, next)
+  }
+
+  const logout: RequestHandler = (request, response, next) => {
+    const input = request.body as RefreshInput
+    run(async () => {
+      await (dependencies.revokeSession ?? revokeSession)(input.refreshToken)
+      response.status(204).send()
+    }, next)
+  }
+
+  return { requestSignup, verifySignup, resendSignup, signin, google, refresh, logout }
 }

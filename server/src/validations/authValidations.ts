@@ -41,7 +41,19 @@ export const signinSchema = z.strictObject({
   password,
 })
 
+export const googleSchema = z.strictObject({
+  idToken: z.string().trim().min(20).max(16_384),
+})
+
+export const refreshSchema = z.strictObject({
+  refreshToken: z.string().trim().min(32).max(512),
+})
+
+export const logoutSchema = refreshSchema
+
 export type SignupRequestInput = z.infer<typeof signupRequestSchema>
 export type SignupVerifyInput = z.infer<typeof signupVerifySchema>
 export type SignupResendInput = z.infer<typeof signupResendSchema>
 export type SigninInput = z.infer<typeof signinSchema>
+export type GoogleInput = z.infer<typeof googleSchema>
+export type RefreshInput = z.infer<typeof refreshSchema>

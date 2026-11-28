@@ -11,6 +11,7 @@ import { generateRefreshToken, hashRefreshToken, verifyAccessToken } from "./tok
 interface StoredSession {
   id: string
   userId: string
+  user: { status: string }
   refreshTokenHash: Uint8Array
   userAgent?: string
   ipAddress?: string
@@ -44,6 +45,7 @@ function matchesWhere(session: StoredSession, where: SessionWhere): boolean {
 function cloneSession(session: StoredSession): StoredSession {
   return {
     ...session,
+    user: { ...session.user },
     refreshTokenHash: new Uint8Array(session.refreshTokenHash),
     expiresAt: new Date(session.expiresAt),
     revokedAt: session.revokedAt === null ? null : new Date(session.revokedAt),
@@ -73,6 +75,7 @@ class FakeSessionDatabase {
     this.sessions.push({
       id: `session-${this.nextId++}`,
       userId,
+      user: { status: "active" },
       refreshTokenHash: hashRefreshToken(refreshToken),
       expiresAt: options.expiresAt ?? new Date(Date.now() + 60_000),
       revokedAt: options.revokedAt ?? null,
@@ -113,6 +116,7 @@ class FakeSessionDatabase {
           const session: StoredSession = {
             id: `session-${this.nextId++}`,
             userId: data.userId,
+            user: { status: "active" },
             refreshTokenHash: new Uint8Array(data.refreshTokenHash),
             userAgent: data.userAgent,
             ipAddress: data.ipAddress,
