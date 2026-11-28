@@ -9,14 +9,13 @@ import {
 } from "./otpService.js"
 
 const TEST_SECRET = "otp-live-redis-test-secret-that-is-long-enough"
-const configuredRedisUrl = process.env.OTP_TEST_REDIS_URL ?? process.env.REDIS_URL
+const configuredRedisUrl = process.env.TEST_REDIS_URL
 
-function getLocalRedisUrl(value: string | undefined): string | null {
+function getTestRedisUrl(value: string | undefined): string | null {
   if (!value) return null
   try {
     const url = new URL(value)
     if (url.protocol !== "redis:" && url.protocol !== "rediss:") return null
-    if (!["localhost", "127.0.0.1", "::1"].includes(url.hostname)) return null
     return url.toString()
   } catch {
     return null
@@ -28,22 +27,16 @@ function buildIpRateKey(ip: string): string {
   return `auth:signup-send-ip:${digest}`
 }
 
-const localRedisUrl = getLocalRedisUrl(configuredRedisUrl)
+const testRedisUrl = getTestRedisUrl(configuredRedisUrl)
 
-test("executes OTP Lua scripts against local Redis", async testContext => {
-  if (localRedisUrl === null) {
-    testContext.skip("blocked: set OTP_TEST_REDIS_URL to a local Redis URL to run live Lua verification")
+test("executes OTP Lua scripts against the dedicated test Redis", async testContext => {
+  if (testRedisUrl === null) {
+    testContext.skip("blocked: set TEST_REDIS_URL to a dedicated Redis URL to run live Lua verification")
     return
   }
 
-  const client = createClient({ url: localRedisUrl })
-  try {
-    await client.connect()
-  } catch {
-    client.destroy()
-    testContext.skip("blocked: the configured local Redis URL is not reachable")
-    return
-  }
+  const client = createClient({ url: testRedisUrl })
+  await client.connect()
 
   const redis: OtpRedisClient = {
     eval: (script, options) => client.eval(script, options),

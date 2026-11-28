@@ -322,7 +322,7 @@ Run the optional live Redis test:
 npm run test:auth:redis
 ```
 
-The live Redis test runs only when `OTP_TEST_REDIS_URL` points to a local Redis instance. Without it, the test is skipped.
+The live Redis test uses the dedicated `TEST_REDIS_URL` database. It is safe to use a separate Upstash Redis database for this value. It must not point to the server's main `REDIS_URL`.
 
 ## Current limitations
 
