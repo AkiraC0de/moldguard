@@ -1,0 +1,492 @@
+import assert from "node:assert/strict"
+import { createServer, type Server } from "node:http"
+import express, { type Express } from "express"
+import { test } from "node:test"
+import { errorHandler } from "../middleware/errorHandler.js"
+import {
+  createUserService,
+  type AuthDatabase,
+  type AuthUserRecord,
+  type UserService,
+} from "../services/userServices.js"
+import { createAuthRouter, type AuthRouterDependencies } from "./authRoutes.js"
+import type { SessionResponse } from "../services/auth/authTypes.js"
+import {
+  OTP_READ_SCRIPT,
+  OTP_REQUEST_SCRIPT,
+  OTP_VERIFY_SCRIPT,
+  createOtpService,
+  type OtpRedisClient,
+} from "../services/auth/otpService.js"
+import { hashPassword, verifyPassword } from "../services/auth/passwordService.js"
+
+const SESSION: SessionResponse = {
+  accessToken: "access-token-test",
+  refreshToken: "refresh-token-test",
+}
+
+interface StoredUser extends AuthUserRecord {
+  password: string
+}
+
+class FakeAuthDatabase {
+  readonly users: StoredUser[] = []
+  transactionCalls = 0
+  private nextId = 1
+
+  readonly user = {
+    findUnique: async ({ where }: { where: { email: string } }) => {
+      const user = this.users.find(candidate => candidate.email === where.email)
+      return user === undefined ? null : this.cloneUser(user)
+    },
+    create: async ({ data }: { data: { email: string; displayName: string; emailVerifiedAt?: Date | null; status?: string } }) => {
+      if (this.users.some(candidate => candidate.email === data.email)) {
+        throw { code: "P2002" }
+      }
+      const user: StoredUser = {
+        id: `user-${this.nextId++}`,
+        email: data.email,
+        emailVerifiedAt: data.emailVerifiedAt ?? null,
+        displayName: data.displayName,
+        status: data.status ?? "active",
+        credential: null,
+        password: "",
+      }
+      this.users.push(user)
+      return { id: user.id }
+    },
+  }
+
+  readonly userCredential = {
+    create: async ({ data }: { data: { userId: string; passwordHash: string; failedAttempts?: number; lockedUntil?: Date | null } }) => {
+      const user = this.users.find(candidate => candidate.id === data.userId)
+      if (user === undefined) throw new Error("test user missing")
+      user.credential = {
+        passwordHash: data.passwordHash,
+        failedAttempts: data.failedAttempts ?? 0,
+        lockedUntil: data.lockedUntil ?? null,
+      }
+      return user.credential
+    },
+    update: async ({ where, data }: { where: { userId: string }; data: { failedAttempts?: number; lockedUntil?: Date | null } }) => {
+      const user = this.users.find(candidate => candidate.id === where.userId)
+      if (user?.credential === null || user === undefined) throw new Error("test credential missing")
+      user.credential = {
+        ...user.credential,
+        ...data,
+      }
+      return user.credential
+    },
+    updateMany: async ({ where, data }: { where: { userId: string; failedAttempts?: number; lockedUntil?: Date | null }; data: { failedAttempts?: number; lockedUntil?: Date | null } }) => {
+      const user = this.users.find(candidate => candidate.id === where.userId)
+      if (user === undefined || user.credential === null) return { count: 0 }
+      if (where.failedAttempts !== undefined && user.credential.failedAttempts !== where.failedAttempts) return { count: 0 }
+      if (where.lockedUntil !== undefined && !sameDate(user.credential.lockedUntil, where.lockedUntil)) return { count: 0 }
+      user.credential = { ...user.credential, ...data }
+      return { count: 1 }
+    },
+  }
+
+  async $transaction<T>(callback: (transaction: AuthDatabase) => Promise<T>): Promise<T> {
+    this.transactionCalls += 1
+    return callback(this as unknown as AuthDatabase)
+  }
+
+  addUser(input: {
+    email: string
+    displayName?: string
+    status?: string
+    emailVerifiedAt?: Date | null
+    password?: string
+    passwordHash?: string
+    failedAttempts?: number
+    lockedUntil?: Date | null
+  }): StoredUser {
+    const user: StoredUser = {
+      id: `user-${this.nextId++}`,
+      email: input.email,
+      emailVerifiedAt: input.emailVerifiedAt === undefined ? new Date() : input.emailVerifiedAt,
+      displayName: input.displayName ?? "Test User",
+      status: input.status ?? "active",
+      credential: input.passwordHash === undefined && input.password === undefined
+        ? null
+        : {
+          passwordHash: input.passwordHash ?? "argon2id-test-hash",
+          failedAttempts: input.failedAttempts ?? 0,
+          lockedUntil: input.lockedUntil ?? null,
+        },
+      password: input.password ?? "correct-password",
+    }
+    this.users.push(user)
+    return user
+  }
+
+  private cloneUser(user: StoredUser): AuthUserRecord {
+    return {
+      id: user.id,
+      email: user.email,
+      emailVerifiedAt: user.emailVerifiedAt,
+      displayName: user.displayName,
+      status: user.status,
+      credential: user.credential === null ? null : { ...user.credential },
+    }
+  }
+}
+
+function sameDate(left: Date | null, right: Date | null): boolean {
+  return left?.getTime() === right?.getTime()
+}
+
+class FakeOtpService {
+  readonly requests: Array<{ email: string; ip: string }> = []
+  readonly resends: Array<{ email: string; ip: string }> = []
+  readonly verifications: Array<{ email: string; code: string }> = []
+  acceptedCode = "123456"
+
+  async requestSignupOtp(email: string, ip: string): Promise<void> {
+    this.requests.push({ email, ip })
+  }
+
+  async verifySignupOtp(email: string, code: string): Promise<void> {
+    this.verifications.push({ email, code })
+    if (code !== this.acceptedCode) throw new Error("invalid code")
+  }
+
+  async resendSignupOtp(email: string, ip: string): Promise<void> {
+    this.resends.push({ email, ip })
+  }
+}
+
+class FixtureOtpRedis implements OtpRedisClient {
+  private readonly values = new Map<string, string>()
+
+  async eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown> {
+    if (script === OTP_REQUEST_SCRIPT) {
+      this.values.set(options.keys[2], options.arguments[3])
+      this.values.set(options.keys[3], "1")
+      return 1
+    }
+    if (script === OTP_READ_SCRIPT) {
+      return this.values.get(options.keys[0]) ?? null
+    }
+    if (script === OTP_VERIFY_SCRIPT) {
+      const rawChallenge = this.values.get(options.keys[0])
+      if (rawChallenge === undefined) return [-1, 0]
+      const challenge = JSON.parse(rawChallenge) as { reservationId: string; createdAt: number }
+      const snapshot = JSON.parse(options.arguments[0]) as { reservationId: string; createdAt: number }
+      if (challenge.reservationId !== snapshot.reservationId || challenge.createdAt !== snapshot.createdAt) return [-3, 0]
+      if (options.arguments[1] === "1") {
+        this.values.delete(options.keys[0])
+        return [1, 0]
+      }
+      return [0, 1]
+    }
+    throw new Error("unexpected OTP fixture operation")
+  }
+}
+
+function createFixture(options: {
+  database?: FakeAuthDatabase
+  otp?: FakeOtpService
+  userService?: UserService
+} = {}) {
+  const database = options.database ?? new FakeAuthDatabase()
+  const otp = options.otp ?? new FakeOtpService()
+  let verificationCalls = 0
+  const userService = options.userService ?? createUserService({
+    database: database as unknown as AuthDatabase,
+    hashPassword: async () => "argon2id-test-hash",
+    verifyPassword: async (hash: string, password: string) => {
+      verificationCalls += 1
+      return hash === "argon2id-test-hash" && password === "correct-password"
+    },
+  })
+  const dependencies: AuthRouterDependencies = {
+    otpService: otp,
+    userService,
+    createSession: async () => SESSION,
+  }
+  return {
+    database,
+    otp,
+    userService,
+    dependencies,
+    verificationCalls: () => verificationCalls,
+  }
+}
+
+async function withServer<T>(app: Express, callback: (baseUrl: string) => Promise<T>): Promise<T> {
+  const server = createServer(app)
+  await listen(server)
+  try {
+    const address = server.address()
+    if (address === null || typeof address === "string") throw new Error("test server did not bind")
+    return await callback(`http://127.0.0.1:${address.port}`)
+  } finally {
+    await close(server)
+  }
+}
+
+async function listen(server: Server): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    server.once("listening", resolve)
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1")
+  })
+}
+
+async function close(server: Server): Promise<void> {
+  await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+}
+
+async function request(app: Express, method: string, path: string, body: unknown) {
+  return withServer(app, async baseUrl => {
+    const response = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+    return {
+      status: response.status,
+      body: await response.json() as Record<string, unknown>,
+    }
+  })
+}
+
+function makeApp(dependencies: AuthRouterDependencies): Express {
+  const app = express()
+  app.use(express.json())
+  app.use("/api/auth", createAuthRouter(dependencies))
+  app.use(errorHandler)
+  return app
+}
+
+const signupBody = {
+  email: "Person@Example.com",
+  displayName: " Person Example ",
+  password: "correct-password",
+}
+
+for (const route of ["/signup/request", "/signup/verify", "/signup/resend", "/signin"]) {
+  test(`${route} rejects unknown request fields`, async () => {
+    const fixture = createFixture()
+    const response = await request(makeApp(fixture.dependencies), "POST", `/api/auth${route}`, {
+      ...signupBody,
+      code: "123456",
+      unexpected: true,
+    })
+    assert.equal(response.status, 400)
+    assert.equal(response.body.error, "Validation failed")
+  })
+}
+
+test("validation rejects malformed email, short credentials, and invalid OTP without calling services", async () => {
+  const fixture = createFixture()
+  const app = makeApp(fixture.dependencies)
+
+  const invalidSignup = await request(app, "POST", "/api/auth/signup/request", {
+    email: "not-an-email",
+    displayName: "Name",
+    password: "short",
+  })
+  assert.equal(invalidSignup.status, 400)
+  assert.equal(fixture.otp.requests.length, 0)
+
+  const invalidVerify = await request(app, "POST", "/api/auth/signup/verify", {
+    ...signupBody,
+    code: "12345",
+  })
+  assert.equal(invalidVerify.status, 400)
+  assert.equal(fixture.otp.verifications.length, 0)
+
+  const invalidSignin = await request(app, "POST", "/api/auth/signin", {
+    email: "not-an-email",
+    password: "short",
+  })
+  assert.equal(invalidSignin.status, 400)
+  assert.equal(fixture.verificationCalls(), 0)
+})
+
+test("signup request normalizes input and sends an OTP", async () => {
+  const fixture = createFixture()
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/signup/request", signupBody)
+
+  assert.equal(response.status, 202)
+  assert.equal(response.body.message, "If the account can be created, a verification code will be sent.")
+  assert.deepEqual(fixture.otp.requests[0], { email: "person@example.com", ip: "127.0.0.1" })
+})
+
+test("signup request uses the same generic response for an existing account", async () => {
+  const fixture = createFixture()
+  fixture.database.addUser({ email: "person@example.com", password: "correct-password" })
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/signup/request", signupBody)
+
+  assert.equal(response.status, 202)
+  assert.equal(response.body.message, "If the account can be created, a verification code will be sent.")
+  assert.equal(fixture.otp.requests.length, 0)
+})
+
+test("signup verification creates user and credential transactionally, then returns a session", async () => {
+  const fixture = createFixture()
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/signup/verify", {
+    ...signupBody,
+    code: "123456",
+  })
+
+  assert.equal(response.status, 201)
+  assert.deepEqual(response.body, SESSION)
+  assert.equal(fixture.database.transactionCalls, 1)
+  assert.deepEqual(fixture.otp.verifications[0], { email: "person@example.com", code: "123456" })
+  assert.equal(fixture.database.users.length, 1)
+  assert.equal(fixture.database.users[0].credential?.passwordHash, "argon2id-test-hash")
+  assert.equal(fixture.database.users[0].credential?.passwordHash.includes("correct-password"), false)
+})
+
+test("signup verification maps a duplicate race to a generic conflict", async () => {
+  const fixture = createFixture()
+  fixture.database.addUser({ email: "person@example.com", password: "correct-password" })
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/signup/verify", {
+    ...signupBody,
+    code: "123456",
+  })
+
+  assert.equal(response.status, 409)
+  assert.equal(response.body.error, "Unable to create account")
+  assert.equal(JSON.stringify(response.body).includes("P2002"), false)
+})
+
+test("signup resend normalizes input and delegates to the OTP service", async () => {
+  const fixture = createFixture()
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/signup/resend", {
+    email: " Person@Example.com ",
+  })
+
+  assert.equal(response.status, 202)
+  assert.deepEqual(fixture.otp.resends[0], { email: "person@example.com", ip: "127.0.0.1" })
+})
+
+test("signin returns a generic error for invalid credentials and account states", async () => {
+  const fixture = createFixture()
+  fixture.database.addUser({ email: "valid@example.com", password: "correct-password" })
+  fixture.database.addUser({ email: "suspended@example.com", status: "suspended", password: "correct-password" })
+  fixture.database.addUser({ email: "deleted@example.com", status: "deleted", password: "correct-password" })
+  fixture.database.addUser({ email: "unverified@example.com", emailVerifiedAt: null, password: "correct-password" })
+
+  const cases = [
+    { email: "missing@example.com", password: "correct-password" },
+    { email: "valid@example.com", password: "wrong-password" },
+    { email: "suspended@example.com", password: "correct-password" },
+    { email: "deleted@example.com", password: "correct-password" },
+    { email: "unverified@example.com", password: "correct-password" },
+  ]
+
+  for (const input of cases) {
+    const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/signin", input)
+    assert.equal(response.status, 401)
+    assert.deepEqual(response.body, { error: "Invalid email or password" })
+  }
+})
+
+test("local auth routes complete a signup and signin flow with OTP and database fixtures", async () => {
+  const database = new FakeAuthDatabase()
+  const redis = new FixtureOtpRedis()
+  const delivered: string[] = []
+  const otpService = createOtpService({
+    redis,
+    secret: "route-integration-otp-secret-that-is-long-enough",
+    randomInt: () => 123456,
+    sendEmail: async message => {
+      delivered.push(message.text ?? "")
+    },
+  })
+  const userService = createUserService({ database: database as unknown as AuthDatabase, hashPassword, verifyPassword })
+  const fixture = createFixture({ database, otp: otpService as unknown as FakeOtpService, userService })
+  const app = makeApp(fixture.dependencies)
+
+  const requestResponse = await request(app, "POST", "/api/auth/signup/request", signupBody)
+  assert.equal(requestResponse.status, 202)
+  assert.equal(delivered.length, 1)
+
+  const verifyResponse = await request(app, "POST", "/api/auth/signup/verify", {
+    ...signupBody,
+    code: "123456",
+  })
+  assert.equal(verifyResponse.status, 201)
+  assert.deepEqual(verifyResponse.body, SESSION)
+  assert.equal(database.users.length, 1)
+  assert.equal(database.transactionCalls, 1)
+
+  const signinResponse = await request(app, "POST", "/api/auth/signin", {
+    email: signupBody.email,
+    password: signupBody.password,
+  })
+  assert.equal(signinResponse.status, 200)
+  assert.deepEqual(signinResponse.body, SESSION)
+})
+test("signin locks after five failures for fifteen minutes and resets on success", async () => {
+  const fixture = createFixture()
+  const user = fixture.database.addUser({ email: "locked@example.com", password: "correct-password" })
+  const app = makeApp(fixture.dependencies)
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const response = await request(app, "POST", "/api/auth/signin", {
+      email: "LOCKED@example.com",
+      password: "wrong-password",
+    })
+    assert.equal(response.status, 401)
+  }
+
+  assert.equal(user.credential?.failedAttempts, 5)
+  assert.ok(user.credential?.lockedUntil instanceof Date)
+  assert.ok(user.credential.lockedUntil.getTime() > Date.now() + (14 * 60 * 1000))
+
+  const verificationCallsBeforeLock = fixture.verificationCalls()
+  const lockedResponse = await request(app, "POST", "/api/auth/signin", {
+    email: "locked@example.com",
+    password: "correct-password",
+  })
+  assert.equal(lockedResponse.status, 401)
+  assert.equal(fixture.verificationCalls(), verificationCallsBeforeLock)
+})
+
+
+test("concurrent password failures all contribute to lockout", async () => {
+  const database = new FakeAuthDatabase()
+  const user = database.addUser({ email: "concurrent-lock@example.com", password: "correct-password" })
+  let verificationStarted = 0
+  let releaseVerification!: () => void
+  const allVerificationsStarted = new Promise<void>(resolve => {
+    releaseVerification = resolve
+  })
+  const userService = createUserService({
+    database: database as unknown as AuthDatabase,
+    hashPassword: async () => "argon2id-test-hash",
+    verifyPassword: async () => {
+      verificationStarted += 1
+      if (verificationStarted === 5) releaseVerification()
+      await allVerificationsStarted
+      return false
+    },
+  })
+
+  const results = await Promise.all(
+    Array.from({ length: 5 }, () => userService.authenticatePassword("concurrent-lock@example.com", "wrong-password").catch(error => error)),
+  )
+
+  assert.equal(results.length, 5)
+  assert.equal(user.credential?.failedAttempts, 5)
+  assert.ok(user.credential?.lockedUntil instanceof Date)
+})
+test("signin returns a successful session and clears prior failures", async () => {
+  const fixture = createFixture()
+  const user = fixture.database.addUser({ email: "success@example.com", password: "correct-password", failedAttempts: 2 })
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/signin", {
+    email: " SUCCESS@example.com ",
+    password: "correct-password",
+  })
+
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.body, SESSION)
+  assert.equal(user.credential?.failedAttempts, 0)
+  assert.equal(user.credential?.lockedUntil, null)
+})

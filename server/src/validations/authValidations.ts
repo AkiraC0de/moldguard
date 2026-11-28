@@ -1,0 +1,47 @@
+import { z } from "zod"
+
+const normalizedEmail = z.string()
+  .trim()
+  .toLowerCase()
+  .min(1, { error: "Email is required" })
+  .max(320, { error: "Email is too long" })
+  .pipe(z.email({ error: "Enter a valid email address" }))
+
+const displayName = z.string()
+  .trim()
+  .min(1, { error: "Display name is required" })
+  .max(100, { error: "Display name is too long" })
+
+const password = z.string()
+  .min(8, { error: "Password must be at least 8 characters" })
+  .max(128, { error: "Password is too long" })
+
+const verificationCode = z.string()
+  .regex(/^\d{6}$/, { error: "Verification code must be six digits" })
+
+export const signupRequestSchema = z.strictObject({
+  email: normalizedEmail,
+  displayName,
+  password,
+})
+
+export const signupVerifySchema = z.strictObject({
+  email: normalizedEmail,
+  displayName,
+  password,
+  code: verificationCode,
+})
+
+export const signupResendSchema = z.strictObject({
+  email: normalizedEmail,
+})
+
+export const signinSchema = z.strictObject({
+  email: normalizedEmail,
+  password,
+})
+
+export type SignupRequestInput = z.infer<typeof signupRequestSchema>
+export type SignupVerifyInput = z.infer<typeof signupVerifySchema>
+export type SignupResendInput = z.infer<typeof signupResendSchema>
+export type SigninInput = z.infer<typeof signinSchema>
