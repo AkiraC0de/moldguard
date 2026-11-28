@@ -15,6 +15,7 @@ import {
   OTP_VERIFY_SCRIPT,
   OtpError,
   buildOtpChallengeKey,
+  buildPasswordResetOtpKey,
   computeOtpDigest,
   createOtpService,
   type OtpRedisClient,
@@ -476,4 +477,22 @@ test("sends a plain-text email without logging the OTP", async () => {
   assert.match(emails[0].text ?? "", /verification code/)
   assert.equal(output.length, 0)
   assert.equal(output.some(line => line.includes("123456")), false)
+})
+
+test("password reset uses a separate challenge and email flow", async () => {
+  const { emails, redis, service } = createFixture([123456, 654321, 111111])
+  const email = "reset@example.com"
+
+  await service.requestSignupOtp(email, "203.0.113.31")
+  await service.requestPasswordResetOtp(email, "203.0.113.31")
+
+  assert.notEqual(redis.read(buildOtpChallengeKey(email)), null)
+  assert.notEqual(redis.read(buildPasswordResetOtpKey(email)), null)
+  assert.notEqual(buildOtpChallengeKey(email), buildPasswordResetOtpKey(email))
+  assert.equal(emails.length, 2)
+  assert.equal(emails[1].subject, "Reset your MoldGuard password")
+  assert.match(emails[1].text ?? "", /password reset code/)
+
+  await service.verifyPasswordResetOtp(email, "654321")
+  await service.verifySignupOtp(email, "123456")
 })

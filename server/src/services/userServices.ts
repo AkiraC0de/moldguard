@@ -72,19 +72,28 @@ export interface AuthCredentialRepository {
   updateMany(args: {
     where: {
       userId: string
-      failedAttempts: number
-      lockedUntil: Date | null
+      failedAttempts?: number
+      lockedUntil?: Date | null
     }
     data: {
+      passwordHash?: string
       failedAttempts: number
       lockedUntil: Date | null
     }
   }): Promise<{ count: number }>
 }
 
+export interface AuthSessionRepository {
+  updateMany(args: {
+    where: { userId: string; revokedAt: null }
+    data: { revokedAt: Date }
+  }): Promise<{ count: number }>
+}
+
 export interface AuthDatabaseTransaction {
   user: AuthUserRepository
   userCredential: AuthCredentialRepository
+  userSession: AuthSessionRepository
 }
 
 export interface AuthDatabase extends AuthDatabaseTransaction {
@@ -101,6 +110,7 @@ export interface UserService {
   findByEmail(email: string): Promise<AuthUserRecord | null>
   createVerifiedUser(input: CreateVerifiedUserInput): Promise<{ id: string }>
   authenticatePassword(email: string, password: string): Promise<AuthUserRecord>
+  resetPassword(email: string, newPassword: string): Promise<void>
 }
 
 export class AccountConflictError extends Error {
@@ -120,7 +130,7 @@ export class InvalidCredentialsError extends AuthenticationError {
 }
 
 function createUserRepository(
-  client: Pick<Prisma.TransactionClient, "user" | "userCredential">,
+  client: Pick<Prisma.TransactionClient, "user" | "userCredential" | "userSession">,
 ): AuthDatabaseTransaction {
   return {
     user: {
@@ -130,6 +140,9 @@ function createUserRepository(
     userCredential: {
       create: args => client.userCredential.create(args),
       updateMany: args => client.userCredential.updateMany(args),
+    },
+    userSession: {
+      updateMany: args => client.userSession.updateMany(args),
     },
   }
 }
@@ -361,7 +374,35 @@ export function createUserService(dependencies: {
     }
   }
 
-  return { findByEmail, createVerifiedUser, authenticatePassword }
+  async function resetPassword(email: string, newPassword: string): Promise<void> {
+    const passwordHash = await hashPassword(newPassword)
+    const normalizedEmail = email.trim().toLowerCase()
+
+    await database.$transaction(async transaction => {
+      const user = await transaction.user.findUnique({
+        where: { email: normalizedEmail },
+        select: AUTH_USER_SELECT,
+      })
+      if (user === null || !isSupportedUser(user)) throw new InvalidCredentialsError()
+
+      const updated = await transaction.userCredential.updateMany({
+        where: { userId: user.id },
+        data: {
+          passwordHash,
+          failedAttempts: 0,
+          lockedUntil: null,
+        },
+      })
+      if (updated.count !== 1) throw new InvalidCredentialsError()
+
+      await transaction.userSession.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      })
+    })
+  }
+
+  return { findByEmail, createVerifiedUser, authenticatePassword, resetPassword }
 }
 
 const defaultUserService = createUserService()
@@ -369,3 +410,4 @@ const defaultUserService = createUserService()
 export const findUserByEmail = defaultUserService.findByEmail
 export const createVerifiedUser = defaultUserService.createVerifiedUser
 export const authenticatePassword = defaultUserService.authenticatePassword
+export const resetPassword = defaultUserService.resetPassword

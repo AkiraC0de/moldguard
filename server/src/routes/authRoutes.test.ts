@@ -149,6 +149,9 @@ class FakeOtpService {
   readonly resends: Array<{ email: string; ip: string }> = []
   readonly reservedResends: Array<{ email: string; ip: string }> = []
   readonly verifications: Array<{ email: string; code: string }> = []
+  readonly resetRequests: Array<{ email: string; ip: string }> = []
+  readonly reservedResetRequests: Array<{ email: string; ip: string }> = []
+  readonly resetVerifications: Array<{ email: string; code: string }> = []
   acceptedCode = "123456"
 
   async requestSignupOtp(email: string, ip: string): Promise<void> {
@@ -170,6 +173,19 @@ class FakeOtpService {
 
   async reserveSignupResend(email: string, ip: string): Promise<void> {
     this.reservedResends.push({ email, ip })
+  }
+
+  async requestPasswordResetOtp(email: string, ip: string): Promise<void> {
+    this.resetRequests.push({ email, ip })
+  }
+
+  async reservePasswordResetRequest(email: string, ip: string): Promise<void> {
+    this.reservedResetRequests.push({ email, ip })
+  }
+
+  async verifyPasswordResetOtp(email: string, code: string): Promise<void> {
+    this.resetVerifications.push({ email, code })
+    if (code !== this.acceptedCode) throw new OtpError("invalid", "Invalid or expired password reset code")
   }
 }
 
@@ -224,6 +240,9 @@ function createFixture(options: {
     userService,
     createSession: async () => SESSION,
     signinRateLimiter: (_request, _response, next) => next(),
+    requestPasswordResetOtp: async (email, ip) => otp.requestPasswordResetOtp(email, ip),
+    reservePasswordResetRequest: async (email, ip) => otp.reservePasswordResetRequest(email, ip),
+    verifyPasswordResetOtp: async (email, code) => otp.verifyPasswordResetOtp(email, code),
   }
   return {
     database,
@@ -325,6 +344,38 @@ test("validation rejects malformed email, short credentials, and invalid OTP wit
   })
   assert.equal(invalidSignin.status, 400)
   assert.equal(fixture.verificationCalls(), 0)
+})
+
+test("password reset request uses the same response for known and unknown emails", async () => {
+  const fixture = createFixture()
+  fixture.database.addUser({ email: "known@example.com", password: "correct-password" })
+
+  const known = await request(makeApp(fixture.dependencies), "POST", "/api/auth/password-reset/request", { email: "known@example.com" })
+  const unknown = await request(makeApp(fixture.dependencies), "POST", "/api/auth/password-reset/request", { email: "unknown@example.com" })
+
+  assert.equal(known.status, 202)
+  assert.deepEqual(known.body, unknown.body)
+  assert.deepEqual(fixture.otp.resetRequests, [{ email: "known@example.com", ip: "127.0.0.1" }])
+  assert.deepEqual(fixture.otp.reservedResetRequests, [{ email: "unknown@example.com", ip: "127.0.0.1" }])
+})
+
+test("password reset confirmation verifies the code and changes the password", async () => {
+  const fixture = createFixture()
+  const user = fixture.database.addUser({ email: "known@example.com", password: "correct-password" })
+  fixture.dependencies.userService.resetPassword = async () => {
+    user.credential = { passwordHash: "new-hash", failedAttempts: 0, lockedUntil: null }
+  }
+
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/password-reset/confirm", {
+    email: "known@example.com",
+    code: "123456",
+    newPassword: "new-password",
+  })
+
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.body, { message: "Password reset successful. Please sign in again." })
+  assert.deepEqual(fixture.otp.resetVerifications, [{ email: "known@example.com", code: "123456" }])
+  assert.equal(user.credential?.passwordHash, "new-hash")
 })
 
 test("signup request normalizes input and sends an OTP", async () => {

@@ -7,6 +7,7 @@ It currently provides:
 - Account signup and email verification
 - Email/password sign-in
 - Google sign-in
+- Password reset by email
 - Session refresh and logout
 - Verification emails through Gmail
 - Database and Redis connections
@@ -172,6 +173,36 @@ POST /api/auth/signin
 
 A successful sign-in returns a new session.
 
+### Reset a password
+
+Request a reset code:
+
+```http
+POST /api/auth/password-reset/request
+```
+
+```json
+{
+  "email": "user@example.com"
+}
+```
+
+Confirm the code and choose a new password:
+
+```http
+POST /api/auth/password-reset/confirm
+```
+
+```json
+{
+  "email": "user@example.com",
+  "code": "123456",
+  "newPassword": "a-new-password-at-least-8-characters"
+}
+```
+
+After a successful reset, sign in again. Existing sessions are logged out.
+
 ### Sign in with Google
 
 The client completes Google sign-in first, then sends the Google ID token:
@@ -228,7 +259,7 @@ Authorization: Bearer access-token
 
 ## Email sending
 
-Signup verification emails are sent through Gmail automatically.
+Signup verification and password-reset emails are sent through Gmail automatically.
 
 For other server-generated emails, use the internal sender:
 
@@ -286,6 +317,5 @@ The live Redis test runs only when `OTP_TEST_REDIS_URL` points to a local Redis 
 - The mobile app is not connected to the authentication API.
 - Browser Google OAuth callbacks are not implemented.
 - Account linking is not implemented.
-- Password reset is not implemented.
 - Email-change flow is not implemented.
 - Signup emails currently use plain text.

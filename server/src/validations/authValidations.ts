@@ -51,9 +51,21 @@ export const refreshSchema = z.strictObject({
 
 export const logoutSchema = refreshSchema
 
+export const passwordResetRequestSchema = z.strictObject({
+  email: normalizedEmail,
+})
+
+export const passwordResetConfirmSchema = z.strictObject({
+  email: normalizedEmail,
+  code: verificationCode,
+  newPassword: password,
+})
+
 export type SignupRequestInput = z.infer<typeof signupRequestSchema>
 export type SignupVerifyInput = z.infer<typeof signupVerifySchema>
 export type SignupResendInput = z.infer<typeof signupResendSchema>
 export type SigninInput = z.infer<typeof signinSchema>
 export type GoogleInput = z.infer<typeof googleSchema>
 export type RefreshInput = z.infer<typeof refreshSchema>
+export type PasswordResetRequestInput = z.infer<typeof passwordResetRequestSchema>
+export type PasswordResetConfirmInput = z.infer<typeof passwordResetConfirmSchema>

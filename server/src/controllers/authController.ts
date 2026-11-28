@@ -15,8 +15,11 @@ import type {
   SigninInput,
   GoogleInput,
   RefreshInput,
+  PasswordResetRequestInput,
+  PasswordResetConfirmInput,
 } from "../validations/authValidations.js"
 import { refreshSession, revokeSession } from "../services/auth/sessionService.js"
+import { requestPasswordResetOtp, reservePasswordResetRequest, verifyPasswordResetOtp } from "../services/auth/otpService.js"
 
 export interface AuthOtpService {
   requestSignupOtp(email: string, ip: string): Promise<void>
@@ -33,6 +36,9 @@ export interface AuthControllerDependencies {
   authenticateGoogle?(idToken: string, metadata: SessionMetadata): Promise<SessionResponse>
   refreshSession?(refreshToken: string, metadata: SessionMetadata): Promise<SessionResponse>
   revokeSession?(refreshToken: string): Promise<void>
+  requestPasswordResetOtp?(email: string, ip: string): Promise<void>
+  reservePasswordResetRequest?(email: string, ip: string): Promise<void>
+  verifyPasswordResetOtp?(email: string, code: string): Promise<void>
 }
 
 function clientIp(request: Request): string {
@@ -146,5 +152,27 @@ export function createAuthController(dependencies: AuthControllerDependencies) {
     }, next)
   }
 
-  return { requestSignup, verifySignup, resendSignup, signin, google, refresh, logout }
+  const requestPasswordReset: RequestHandler = (request, response, next) => {
+    const input = request.body as PasswordResetRequestInput
+    run(async () => {
+      const user = await dependencies.userService.findByEmail(input.email)
+      if (user?.status === "active" && user.emailVerifiedAt !== null && user.credential !== null) {
+        await (dependencies.requestPasswordResetOtp ?? requestPasswordResetOtp)(input.email, clientIp(request))
+      } else {
+        await (dependencies.reservePasswordResetRequest ?? reservePasswordResetRequest)(input.email, clientIp(request))
+      }
+      response.status(202).json({ message: "If an account exists, a password reset code will be sent." })
+    }, next)
+  }
+
+  const confirmPasswordReset: RequestHandler = (request, response, next) => {
+    const input = request.body as PasswordResetConfirmInput
+    run(async () => {
+      await (dependencies.verifyPasswordResetOtp ?? verifyPasswordResetOtp)(input.email, input.code)
+      await dependencies.userService.resetPassword(input.email, input.newPassword)
+      response.status(200).json({ message: "Password reset successful. Please sign in again." })
+    }, next)
+  }
+
+  return { requestSignup, verifySignup, resendSignup, signin, google, refresh, logout, requestPasswordReset, confirmPasswordReset }
 }

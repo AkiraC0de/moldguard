@@ -13,6 +13,8 @@ import {
   googleSchema,
   refreshSchema,
   logoutSchema,
+  passwordResetRequestSchema,
+  passwordResetConfirmSchema,
 } from "../validations/authValidations.js"
 import { validateBody } from "../middleware/validate.js"
 
@@ -47,6 +49,8 @@ export function createAuthRouter(dependencies: AuthRouterDependencies = createDe
   router.post("/google", validateBody(googleSchema), controller.google)
   router.post("/refresh", validateBody(refreshSchema), controller.refresh)
   router.post("/logout", validateBody(logoutSchema), controller.logout)
+  router.post("/password-reset/request", validateBody(passwordResetRequestSchema), controller.requestPasswordReset)
+  router.post("/password-reset/confirm", validateBody(passwordResetConfirmSchema), controller.confirmPasswordReset)
 
   return router
 }

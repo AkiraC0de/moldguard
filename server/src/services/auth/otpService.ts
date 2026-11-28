@@ -13,12 +13,13 @@ import {
 } from "../../config/auth.js"
 import { redisClient } from "../../lib/redis.js"
 import { sendEmail, type EmailMessage } from "../gmailService.js"
-import { buildSignupOtpEmail } from "./authEmailTemplates.js"
+import { buildPasswordResetEmail, buildSignupOtpEmail } from "./authEmailTemplates.js"
 
 export const OTP_RESEND_COOLDOWN_SECONDS = 60
 export const OTP_RATE_WINDOW_SECONDS = 60 * 60
 export const OTP_MAX_SENDS_PER_EMAIL = 5
 export const OTP_MAX_SENDS_PER_IP = 20
+const PASSWORD_RESET_NAMESPACE = "auth:password-reset"
 
 export const OTP_CLEANUP_SCRIPT = `
 local raw = redis.call('GET', KEYS[1])
@@ -180,6 +181,10 @@ export function normalizeOtpEmail(email: string): string {
 
 export function buildOtpChallengeKey(email: string): string {
   return `auth:signup-otp:${normalizeOtpEmail(email)}`
+}
+
+export function buildPasswordResetOtpKey(email: string): string {
+  return `${PASSWORD_RESET_NAMESPACE}-otp:${normalizeOtpEmail(email)}`
 }
 
 function buildResendCooldownKey(email: string): string {
@@ -440,12 +445,77 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
     throw new OtpError("invalid", "Invalid verification code")
   }
 
+  async function requestPasswordResetOtp(email: string, ip: string): Promise<void> {
+    const normalizedEmail = normalizeOtpEmail(email)
+    const code = generateOtp(randomInt)
+    const challenge = createChallenge(code, secret)
+
+    const result = assertRedisResult(await redis.eval(OTP_RESEND_SCRIPT, {
+      keys: [
+        `auth:password-reset-send-email:${normalizedEmail}`,
+        `auth:password-reset-send-ip:${createHash("sha256").update(ip.trim(), "utf8").digest("hex")}`,
+        buildPasswordResetOtpKey(normalizedEmail),
+        `auth:password-reset-resend:${normalizedEmail}`,
+      ],
+      arguments: [String(OTP_MAX_SENDS_PER_EMAIL), String(OTP_MAX_SENDS_PER_IP), String(OTP_RATE_WINDOW_SECONDS), challenge, String(OTP_TTL_SECONDS), String(OTP_RESEND_COOLDOWN_SECONDS), "0"],
+    }))
+    if (result === -2) throw new OtpError("cooldown", "Please wait before requesting another password reset code")
+    if (result === 0) throw new OtpError("rate_limited", "Too many password reset requests")
+    try {
+      await emailSender({ to: normalizedEmail, ...buildPasswordResetEmail(code) })
+    } catch (error) {
+      const parsed = JSON.parse(challenge) as { reservationId: string }
+      await redis.eval(OTP_CLEANUP_SCRIPT, {
+        keys: [buildPasswordResetOtpKey(normalizedEmail), `auth:password-reset-resend:${normalizedEmail}`],
+        arguments: [parsed.reservationId],
+      })
+      throw error
+    }
+  }
+
+  async function reservePasswordResetRequest(email: string, ip: string): Promise<void> {
+    const normalizedEmail = normalizeOtpEmail(email)
+    const result = assertRedisResult(await redis.eval(OTP_RESEND_SCRIPT, {
+      keys: [
+        `auth:password-reset-send-email:${normalizedEmail}`,
+        `auth:password-reset-send-ip:${createHash("sha256").update(ip.trim(), "utf8").digest("hex")}`,
+        buildPasswordResetOtpKey(normalizedEmail),
+        `auth:password-reset-resend:${normalizedEmail}`,
+      ],
+      arguments: [String(OTP_MAX_SENDS_PER_EMAIL), String(OTP_MAX_SENDS_PER_IP), String(OTP_RATE_WINDOW_SECONDS), "", String(OTP_TTL_SECONDS), String(OTP_RESEND_COOLDOWN_SECONDS), "1"],
+    }))
+    if (result === -2) throw new OtpError("cooldown", "Please wait before requesting another password reset code")
+    if (result === 0) throw new OtpError("rate_limited", "Too many password reset requests")
+  }
+
+  async function verifyPasswordResetOtp(email: string, code: string): Promise<void> {
+    const normalizedEmail = normalizeOtpEmail(email)
+    assertCodeFormat(code)
+    const key = buildPasswordResetOtpKey(normalizedEmail)
+    const rawChallenge = await redis.eval(OTP_READ_SCRIPT, { keys: [key], arguments: [] })
+    if (typeof rawChallenge !== "string") throw new OtpError("expired", "Invalid or expired password reset code")
+    const challenge = parseChallenge(rawChallenge)
+    const candidateDigest = computeOtpDigestBuffer(code, secret)
+    const storedDigest = Buffer.from(challenge.digest, "hex")
+    const matches = storedDigest.length === candidateDigest.length && timingSafeEqual(storedDigest, candidateDigest)
+    const result = assertRedisResult(await redis.eval(OTP_VERIFY_SCRIPT, {
+      keys: [key],
+      arguments: [rawChallenge, matches ? "1" : "0", String(OTP_MAX_ATTEMPTS)],
+    }))
+    if (result === 1) return
+    if (result === -2) throw new OtpError("locked", "Too many invalid password reset attempts")
+    throw new OtpError("invalid", "Invalid or expired password reset code")
+  }
+
   return {
     requestSignupOtp,
     reserveSignupRequest,
     verifySignupOtp,
     resendSignupOtp,
     reserveSignupResend,
+    requestPasswordResetOtp,
+    reservePasswordResetRequest,
+    verifyPasswordResetOtp,
   }
 }
 
@@ -460,3 +530,6 @@ export const reserveSignupRequest = defaultOtpService.reserveSignupRequest
 export const verifySignupOtp = defaultOtpService.verifySignupOtp
 export const resendSignupOtp = defaultOtpService.resendSignupOtp
 export const reserveSignupResend = defaultOtpService.reserveSignupResend
+export const requestPasswordResetOtp = defaultOtpService.requestPasswordResetOtp
+export const reservePasswordResetRequest = defaultOtpService.reservePasswordResetRequest
+export const verifyPasswordResetOtp = defaultOtpService.verifyPasswordResetOtp
