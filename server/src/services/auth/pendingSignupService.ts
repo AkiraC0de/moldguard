@@ -15,6 +15,25 @@ end
 redis.call('DEL', KEYS[1])
 return 1
 `
+export const PENDING_SIGNUP_REBIND_SCRIPT = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  return 0
+end
+local record = cjson.decode(raw)
+if record.reservationId ~= ARGV[1] then
+  return 0
+end
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl <= 0 then
+  redis.call('DEL', KEYS[1])
+  return 0
+end
+record.reservationId = ARGV[2]
+redis.call('SET', KEYS[1], cjson.encode(record))
+redis.call('PEXPIRE', KEYS[1], ttl)
+return 1
+`
 
 const emailSchema = z.email()
 
@@ -41,6 +60,7 @@ export interface PendingSignupService {
   store(input: PendingSignupInput, reservationId: string): Promise<void>
   get(email: string): Promise<PendingSignupRecord | null>
   deleteIfReservationMatches(email: string, reservationId: string): Promise<boolean>
+  rebindReservation(email: string, previousReservationId: string, reservationId: string): Promise<boolean>
 }
 
 function normalizeEmail(email: string): string {
@@ -133,7 +153,20 @@ export function createPendingSignupService(
     return result === 1
   }
 
-  return { store, get, deleteIfReservationMatches }
+  async function rebindReservation(
+    email: string,
+    previousReservationId: string,
+    reservationId: string,
+  ): Promise<boolean> {
+    const result = Number(await redis.eval(PENDING_SIGNUP_REBIND_SCRIPT, {
+      keys: [buildPendingSignupKey(email)],
+      arguments: [previousReservationId, reservationId],
+    }))
+    if (result !== 0 && result !== 1) throw new Error("Pending signup rebind returned an invalid result")
+    return result === 1
+  }
+
+  return { store, get, deleteIfReservationMatches, rebindReservation }
 }
 
 export const pendingSignupService = createPendingSignupService()

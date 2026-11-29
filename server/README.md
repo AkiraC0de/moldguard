@@ -131,11 +131,11 @@ POST /api/auth/signup/verify
 ```json
 {
   "email": "user@example.com",
-  "displayName": "Example User",
-  "password": "a-password-at-least-8-characters",
   "code": "123456"
 }
 ```
+
+The request endpoint stores the pending signup temporarily in Redis and does not create a database user. The user and password credential are created only after the code is verified. The password is stored temporarily only as an Argon2id hash.
 
 Request another code:
 
@@ -359,4 +359,3 @@ The live Redis test uses the dedicated `TEST_REDIS_URL` database. It is safe to 
 
 - The mobile app is not connected to the authentication API.
 - Browser Google OAuth callbacks are not implemented.
-- Account linking is not implemented.  A Google identity is not automatically linked to an existing email/password account.

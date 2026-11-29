@@ -20,6 +20,11 @@ import {
   createOtpService,
   type OtpRedisClient,
 } from "./otpService.js"
+import type {
+  PendingSignupInput,
+  PendingSignupRecord,
+  PendingSignupService,
+} from "./pendingSignupService.js"
 
 const TEST_SECRET = "otp-test-secret-that-is-long-enough"
 
@@ -205,6 +210,30 @@ function createFixture(codes: number[] = [123456, 654321]) {
   })
 
   return { emails, redis, service }
+}
+
+class PendingSignupFixture implements PendingSignupService {
+  record: PendingSignupRecord | null = null
+
+  async store(input: PendingSignupInput, reservationId: string): Promise<void> {
+    this.record = { ...input, reservationId }
+  }
+
+  async get(): Promise<PendingSignupRecord | null> {
+    return this.record
+  }
+
+  async deleteIfReservationMatches(_email: string, reservationId: string): Promise<boolean> {
+    if (this.record?.reservationId !== reservationId) return false
+    this.record = null
+    return true
+  }
+
+  async rebindReservation(_email: string, previousReservationId: string, reservationId: string): Promise<boolean> {
+    if (this.record?.reservationId !== previousReservationId) return false
+    this.record = { ...this.record, reservationId }
+    return true
+  }
 }
 
 test("accepts a valid signup code once and stores only its HMAC digest", async () => {
@@ -429,6 +458,118 @@ test("cleans up failed delivery state without releasing send quotas", async () =
     error => error instanceof OtpError && error.kind === "rate_limited",
   )
   assert.equal(emails.length, OTP_MAX_SENDS_PER_EMAIL)
+})
+
+test("binds pending signup state to the OTP reservation", async () => {
+  const redis = new FakeRedis()
+  const pendingSignup = new PendingSignupFixture()
+  const service = createOtpService({
+    redis,
+    pendingSignup,
+    secret: TEST_SECRET,
+    randomInt: () => 123456,
+    sendEmail: async () => undefined,
+  })
+
+  await service.requestSignupOtp("pending@example.com", "203.0.113.40", {
+    email: "pending@example.com",
+    displayName: "Pending User",
+    passwordHash: "$argon2id$v=19$m=65536,t=3,p=4$hash",
+  })
+
+  assert.equal(pendingSignup.record?.email, "pending@example.com")
+  assert.equal(pendingSignup.record?.displayName, "Pending User")
+  assert.equal(typeof pendingSignup.record?.reservationId, "string")
+})
+
+test("cleans matching pending signup state when email delivery fails", async () => {
+  const redis = new FakeRedis()
+  const pendingSignup = new PendingSignupFixture()
+  const service = createOtpService({
+    redis,
+    pendingSignup,
+    secret: TEST_SECRET,
+    randomInt: () => 123456,
+    sendEmail: async () => {
+      throw new Error("sender unavailable")
+    },
+  })
+
+  await assert.rejects(
+    service.requestSignupOtp("pending-failure@example.com", "203.0.113.41", {
+      email: "pending-failure@example.com",
+      displayName: "Pending Failure",
+      passwordHash: "$argon2id$v=19$m=65536,t=3,p=4$hash",
+    }),
+    error => error instanceof Error && error.message === "sender unavailable",
+  )
+
+  assert.equal(pendingSignup.record, null)
+  assert.equal(redis.read(buildOtpChallengeKey("pending-failure@example.com")), null)
+})
+
+test("does not delete a newer pending signup after an older delivery fails", async () => {
+  const redis = new FakeRedis()
+  const pendingSignup = new PendingSignupFixture()
+  const service = createOtpService({
+    redis,
+    pendingSignup,
+    secret: TEST_SECRET,
+    randomInt: () => 123456,
+    sendEmail: async () => {
+      await pendingSignup.store({
+        email: "pending-race@example.com",
+        displayName: "New Signup",
+        passwordHash: "$argon2id$v=19$m=65536,t=3,p=4$new-hash",
+      }, "new-reservation")
+      throw new Error("sender unavailable")
+    },
+  })
+
+  await assert.rejects(
+    service.requestSignupOtp("pending-race@example.com", "203.0.113.42", {
+      email: "pending-race@example.com",
+      displayName: "Old Signup",
+      passwordHash: "$argon2id$v=19$m=65536,t=3,p=4$old-hash",
+    }),
+  )
+
+  assert.equal(pendingSignup.record?.reservationId, "new-reservation")
+  assert.equal(pendingSignup.record?.displayName, "New Signup")
+})
+
+test("keeps pending signup state out of the existing-account reservation path", async () => {
+  const redis = new FakeRedis()
+  const pendingSignup = new PendingSignupFixture()
+  const service = createOtpService({ redis, pendingSignup, secret: TEST_SECRET })
+
+  await service.reserveSignupRequest("existing-pending@example.com", "203.0.113.43")
+  assert.equal(pendingSignup.record, null)
+  assert.equal(redis.read(buildOtpChallengeKey("existing-pending@example.com")), null)
+})
+
+test("rebinds pending signup state when a verification code is resent", async () => {
+  const redis = new FakeRedis()
+  const pendingSignup = new PendingSignupFixture()
+  const codes = [123456, 654321]
+  const service = createOtpService({
+    redis,
+    pendingSignup,
+    secret: TEST_SECRET,
+    randomInt: () => codes.shift() ?? 123456,
+    sendEmail: async () => undefined,
+  })
+
+  await service.requestSignupOtp("resend-pending@example.com", "203.0.113.44", {
+    email: "resend-pending@example.com",
+    displayName: "Resend Pending",
+    passwordHash: "$argon2id$v=19$m=65536,t=3,p=4$hash",
+  })
+  const firstReservation = pendingSignup.record?.reservationId
+  redis.advance(OTP_RESEND_COOLDOWN_SECONDS)
+  await service.resendSignupOtp("resend-pending@example.com", "203.0.113.44")
+
+  assert.notEqual(pendingSignup.record?.reservationId, firstReservation)
 })
 
 test("rejects malformed email input before reserving Redis state", async () => {

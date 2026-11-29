@@ -3,6 +3,7 @@ import { test } from "node:test"
 import {
   PENDING_SIGNUP_TTL_SECONDS,
   PENDING_SIGNUP_DELETE_SCRIPT,
+  PENDING_SIGNUP_REBIND_SCRIPT,
   buildPendingSignupKey,
   createPendingSignupService,
   type PendingSignupRedis,
@@ -44,12 +45,19 @@ class FakeRedis implements PendingSignupRedis {
   }
 
   async eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<number> {
-    if (script !== PENDING_SIGNUP_DELETE_SCRIPT) throw new Error("Unexpected Redis script")
+    if (script !== PENDING_SIGNUP_DELETE_SCRIPT && script !== PENDING_SIGNUP_REBIND_SCRIPT) throw new Error("Unexpected Redis script")
 
     const raw = this.getValue(options.keys[0])
     if (raw === null) return 0
     const record = JSON.parse(raw) as { reservationId?: string }
     if (record.reservationId !== options.arguments[0]) return 0
+    if (script === PENDING_SIGNUP_REBIND_SCRIPT) {
+      this.values.set(options.keys[0], {
+        value: JSON.stringify({ ...record, reservationId: options.arguments[1] }),
+        expiresAt: this.values.get(options.keys[0])!.expiresAt,
+      })
+      return 1
+    }
     this.values.delete(options.keys[0])
     return 1
   }
@@ -147,4 +155,20 @@ test("deletes only the matching reservation", async () => {
 
   assert.equal(await service.deleteIfReservationMatches(email, "new-reservation"), true)
   assert.equal(redis.read(buildPendingSignupKey(email)), null)
+})
+
+test("rebinds a pending signup only from its current reservation", async () => {
+  const { redis, service } = createFixture()
+  const email = "person@example.com"
+  await service.store({
+    email,
+    displayName: "Person Example",
+    passwordHash: "$argon2id$v=19$m=65536,t=3,p=4$hash",
+  }, "old-reservation")
+
+  assert.equal(await service.rebindReservation(email, "wrong-reservation", "new-reservation"), false)
+  assert.equal((await service.get(email))?.reservationId, "old-reservation")
+  assert.equal(await service.rebindReservation(email, "old-reservation", "new-reservation"), true)
+  assert.equal((await service.get(email))?.reservationId, "new-reservation")
+  assert.notEqual(redis.read(buildPendingSignupKey(email)), null)
 })

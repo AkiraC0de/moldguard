@@ -14,6 +14,7 @@ import {
 import { redisClient } from "../../lib/redis.js"
 import { sendEmail, type EmailMessage } from "../gmailService.js"
 import { buildPasswordResetEmail, buildSignupOtpEmail } from "./authEmailTemplates.js"
+import type { PendingSignupInput, PendingSignupService } from "./pendingSignupService.js"
 
 export const OTP_RESEND_COOLDOWN_SECONDS = 60
 export const OTP_RATE_WINDOW_SECONDS = 60 * 60
@@ -144,6 +145,7 @@ export interface OtpServiceDependencies {
   sendEmail?: OtpEmailSender
   secret?: string
   randomInt?: (min: number, max: number) => number
+  pendingSignup?: PendingSignupService
 }
 
 const otpEmailSchema = z.email()
@@ -286,6 +288,7 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
   const emailSender = dependencies.sendEmail ?? sendEmail
   const secret = dependencies.secret ?? env.AUTH_OTP_SECRET
   const randomInt = dependencies.randomInt ?? nodeRandomInt
+  const pendingSignup = dependencies.pendingSignup
 
   async function reserveChallenge(
     script: string,
@@ -341,6 +344,9 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
     if (result !== 0 && result !== 1) {
       throw new Error("Redis OTP cleanup returned an invalid result")
     }
+    if (pendingSignup !== undefined) {
+      await pendingSignup.deleteIfReservationMatches(email, parsedChallenge.reservationId)
+    }
   }
 
   async function sendReservedChallenge(
@@ -366,17 +372,17 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
     }
   }
 
-  async function requestSignupOtp(email: string, ip: string): Promise<void> {
+  async function requestSignupOtp(email: string, ip: string, pendingInput?: PendingSignupInput): Promise<void> {
     const normalizedEmail = normalizeOtpEmail(email)
     const code = generateOtp(randomInt)
     const challenge = createChallenge(code, secret)
 
-    await reserveChallenge(
-      OTP_REQUEST_SCRIPT,
-      normalizedEmail,
-      ip,
-      challenge,
-    )
+    await reserveChallenge(OTP_REQUEST_SCRIPT, normalizedEmail, ip, challenge)
+    if (pendingInput !== undefined) {
+      if (pendingSignup === undefined) throw new Error("Pending signup service is unavailable")
+      const reservationId = (JSON.parse(challenge) as { reservationId: string }).reservationId
+      await pendingSignup.store({ ...pendingInput, email: normalizedEmail }, reservationId)
+    }
     await sendReservedChallenge(normalizedEmail, challenge, code)
   }
 
@@ -396,6 +402,13 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
       ip,
       challenge,
     )
+    if (pendingSignup !== undefined) {
+      const current = await pendingSignup.get(normalizedEmail)
+      if (current !== null) {
+        const reservationId = (JSON.parse(challenge) as { reservationId: string }).reservationId
+        await pendingSignup.rebindReservation(normalizedEmail, current.reservationId, reservationId)
+      }
+    }
     await sendReservedChallenge(normalizedEmail, challenge, code)
   }
 

@@ -7,6 +7,11 @@ import {
   createOtpService,
   type OtpRedisClient,
 } from "./otpService.js"
+import {
+  buildPendingSignupKey,
+  createPendingSignupService,
+  type PendingSignupRedis,
+} from "./pendingSignupService.js"
 
 const TEST_SECRET = "otp-live-redis-test-secret-that-is-long-enough"
 const configuredRedisUrl = process.env.TEST_REDIS_URL
@@ -45,6 +50,7 @@ test("executes OTP Lua scripts against the dedicated test Redis", async testCont
   const ip = "198.51.100.24"
   const failedEmail = `otp-live-failed-${randomUUID()}@example.com`
   const existingEmail = `otp-live-existing-${randomUUID()}@example.com`
+  const pendingEmail = `otp-live-pending-${randomUUID()}@example.com`
   const redisKeys = [
     buildOtpChallengeKey(email),
     `auth:signup-resend:${email}`,
@@ -53,6 +59,7 @@ test("executes OTP Lua scripts against the dedicated test Redis", async testCont
     `auth:signup-resend:${failedEmail}`,
     `auth:signup-send-email:${failedEmail}`,
     buildOtpChallengeKey(existingEmail),
+    buildPendingSignupKey(pendingEmail),
     `auth:signup-resend:${existingEmail}`,
     `auth:signup-send-email:${existingEmail}`,
     `auth:signup-send-ip:${createHash("sha256").update("198.51.100.25", "utf8").digest("hex")}`,
@@ -61,8 +68,12 @@ test("executes OTP Lua scripts against the dedicated test Redis", async testCont
 
   try {
     const emails: string[] = []
+    const pendingSignupService = createPendingSignupService({
+      redis: client as unknown as PendingSignupRedis,
+    })
     const service = createOtpService({
       redis,
+      pendingSignup: pendingSignupService,
       secret: TEST_SECRET,
       randomInt: () => 123456,
       sendEmail: async message => {
@@ -101,6 +112,16 @@ test("executes OTP Lua scripts against the dedicated test Redis", async testCont
     await service.reserveSignupRequest(existingEmail, "198.51.100.25")
     assert.equal(await client.get(buildOtpChallengeKey(existingEmail)), null)
     assert.equal(await client.get(`auth:signup-resend:${existingEmail}`), "1")
+
+    await service.requestSignupOtp(pendingEmail, ip, {
+      email: pendingEmail,
+      displayName: "Live Pending",
+      passwordHash: "$argon2id$v=19$m=65536,t=3,p=4$hash",
+    })
+    assert.equal(await client.get(buildPendingSignupKey(pendingEmail)) !== null, true)
+    const pendingRaw = await client.get(buildPendingSignupKey(pendingEmail))
+    assert.equal(pendingRaw?.includes("$argon2id$"), true)
+    assert.equal(pendingRaw?.includes("Live Pending"), true)
   } finally {
     await client.del(redisKeys)
     await client.quit()
