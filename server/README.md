@@ -108,7 +108,9 @@ All authentication routes start with:
 
 ### Sign up
 
-Request a verification code:
+Signup uses two requests. The first request keeps the signup temporarily in Redis. It does not create a PostgreSQL user or password credential.
+
+#### 1. Request a verification code
 
 ```http
 POST /api/auth/signup/request
@@ -122,7 +124,9 @@ POST /api/auth/signup/request
 }
 ```
 
-Verify the signup code:
+The server validates the fields, hashes the password with Argon2id, stores the pending signup temporarily in Redis, and sends a six-digit verification code. The plaintext password is never stored in Redis, logged, or emailed.
+
+#### 2. Verify the signup code
 
 ```http
 POST /api/auth/signup/verify
@@ -135,9 +139,11 @@ POST /api/auth/signup/verify
 }
 ```
 
-The request endpoint stores the pending signup temporarily in Redis and does not create a database user. The user and password credential are created only after the code is verified. The password is stored temporarily only as an Argon2id hash.
+The verification request must contain only `email` and `code`. Do not send `displayName` or `password` again.
 
-Request another code:
+The server verifies that the code belongs to the same pending signup reservation. After successful verification, it creates the `users` and `user_credentials` records in one transaction, removes the temporary signup data, and returns a session.
+
+#### Request another code
 
 ```http
 POST /api/auth/signup/resend
@@ -148,6 +154,8 @@ POST /api/auth/signup/resend
   "email": "user@example.com"
 }
 ```
+
+Resending replaces the active code and keeps the pending signup data bound to the new code. If email delivery fails, the matching challenge and pending state are cleaned up. Rate-limit counters remain consumed.
 
 A successful signup returns:
 
