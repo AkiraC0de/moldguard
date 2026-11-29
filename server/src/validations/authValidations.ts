@@ -65,6 +65,15 @@ export const passwordResetSaveSchema = z.strictObject({
   newPassword: password,
 })
 
+export const googleLinkSchema = z.strictObject({
+  idToken: googleSchema.shape.idToken,
+  currentPassword: password,
+})
+
+export const googleUnlinkSchema = z.strictObject({
+  currentPassword: password,
+})
+
 export type SignupRequestInput = z.infer<typeof signupRequestSchema>
 export type SignupVerifyInput = z.infer<typeof signupVerifySchema>
 export type SignupResendInput = z.infer<typeof signupResendSchema>
@@ -74,3 +83,5 @@ export type RefreshInput = z.infer<typeof refreshSchema>
 export type PasswordResetRequestInput = z.infer<typeof passwordResetRequestSchema>
 export type PasswordResetConfirmInput = z.infer<typeof passwordResetConfirmSchema>
 export type PasswordResetSaveInput = z.infer<typeof passwordResetSaveSchema>
+export type GoogleLinkInput = z.infer<typeof googleLinkSchema>
+export type GoogleUnlinkInput = z.infer<typeof googleUnlinkSchema>

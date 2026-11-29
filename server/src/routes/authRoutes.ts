@@ -4,7 +4,7 @@ import { requestSignupOtp, reserveSignupRequest, reserveSignupResend, resendSign
 import { createSession } from "../services/auth/sessionService.js"
 import { authenticateGoogle } from "../services/auth/googleAuthService.js"
 import { createUserService } from "../services/userServices.js"
-import { createSigninRateLimiter } from "../lib/rateLimiter.js"
+import { createGoogleLinkRateLimiter, createSigninRateLimiter } from "../lib/rateLimiter.js"
 import {
   signupRequestSchema,
   signupResendSchema,
@@ -16,11 +16,15 @@ import {
   passwordResetRequestSchema,
   passwordResetConfirmSchema,
   passwordResetSaveSchema,
+  googleLinkSchema,
+  googleUnlinkSchema,
 } from "../validations/authValidations.js"
 import { validateBody } from "../middleware/validate.js"
+import { authenticate } from "../middleware/authenticate.js"
 
 export interface AuthRouterDependencies extends AuthControllerDependencies {
   signinRateLimiter: RequestHandler
+  googleLinkRateLimiter?: RequestHandler
 }
 
 function createDefaultDependencies(): AuthRouterDependencies {
@@ -53,6 +57,9 @@ export function createAuthRouter(dependencies: AuthRouterDependencies = createDe
   router.post("/password-reset/request", validateBody(passwordResetRequestSchema), controller.requestPasswordReset)
   router.post("/password-reset/verify", validateBody(passwordResetConfirmSchema), controller.verifyPasswordReset)
   router.post("/password-reset/confirm", validateBody(passwordResetSaveSchema), controller.savePasswordReset)
+  const googleLinkRateLimiter = dependencies.googleLinkRateLimiter ?? createGoogleLinkRateLimiter()
+  router.post("/google/link", validateBody(googleLinkSchema), authenticate, googleLinkRateLimiter, controller.linkGoogle)
+  router.post("/google/unlink", validateBody(googleUnlinkSchema), authenticate, googleLinkRateLimiter, controller.unlinkGoogle)
 
   return router
 }

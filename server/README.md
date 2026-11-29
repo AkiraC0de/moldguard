@@ -233,6 +233,37 @@ The server checks the token before signing the user in or creating a new account
 
 Google is not automatically linked to an existing email/password account.
 
+### Link Google to an existing account
+
+After signing in with email and password, the user can explicitly connect a Google account:
+
+```http
+POST /api/auth/google/link
+Authorization: Bearer access-token
+```
+
+```json
+{
+  "idToken": "google-id-token",
+  "currentPassword": "a-password-at-least-8-characters"
+}
+```
+
+To disconnect Google:
+
+```http
+POST /api/auth/google/unlink
+Authorization: Bearer access-token
+```
+
+```json
+{
+  "currentPassword": "a-password-at-least-8-characters"
+}
+```
+
+The server requires the current password for both actions. No mobile app changes are included in this server work.
+
 ### Refresh a session
 
 ```http

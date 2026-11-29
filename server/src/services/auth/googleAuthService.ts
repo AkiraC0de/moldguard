@@ -131,7 +131,7 @@ function isUniqueViolation(error: unknown): boolean {
     && error.code === "P2002"
 }
 
-async function verifyGoogleIdToken(idToken: string): Promise<GooglePayload> {
+export async function verifyGoogleIdToken(idToken: string): Promise<GooglePayload> {
   let ticket
   try {
     ticket = await googleClient.verifyIdToken({
@@ -143,7 +143,7 @@ async function verifyGoogleIdToken(idToken: string): Promise<GooglePayload> {
   }
   const payload = ticket.getPayload() as GooglePayload | undefined
   if (payload === undefined) throw new AuthenticationError("Invalid Google identity")
-  return payload
+  return validateGooglePayload(payload)
 }
 
 export function createGoogleAuthService(dependencies: GoogleAuthDependencies = {}) {

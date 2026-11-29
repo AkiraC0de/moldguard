@@ -10,6 +10,7 @@ const SIGNIN_WINDOW_MS = 15 * 60 * 1000
 const SIGNIN_IP_LIMIT = 20
 const SIGNIN_EMAIL_LIMIT = 5
 export const SIGNIN_RATE_LIMIT_MESSAGE = "Invalid email or password"
+const GOOGLE_LINK_LIMIT = 10
 
 function createRedisStore(prefix: string): RedisStore {
   return new RedisStore({
@@ -64,6 +65,24 @@ export function createSigninRateLimiter(): RequestHandler {
       }
       emailLimiter!(request, response, next)
     })
+  }
+}
+
+export function createGoogleLinkRateLimiter(): RequestHandler {
+  let limiter: RateLimitRequestHandler | undefined
+
+  return (request, response, next) => {
+    limiter ??= rateLimit({
+      windowMs: SIGNIN_WINDOW_MS,
+      limit: GOOGLE_LINK_LIMIT,
+      standardHeaders: false,
+      legacyHeaders: false,
+      skipSuccessfulRequests: true,
+      keyGenerator: currentRequest => `${ipKeyGenerator(currentRequest.ip ?? "unknown")}:${currentRequest.auth?.userId ?? "anonymous"}`,
+      store: createRedisStore("auth:google-link:"),
+      handler: (_request, currentResponse) => currentResponse.status(429).json({ error: "Authentication temporarily unavailable" }),
+    })
+    limiter(request, response, next)
   }
 }
 

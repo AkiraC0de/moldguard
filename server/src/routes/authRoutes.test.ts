@@ -241,6 +241,7 @@ function createFixture(options: {
     userService,
     createSession: async () => SESSION,
     signinRateLimiter: (_request, _response, next) => next(),
+    googleLinkRateLimiter: (_request, _response, next) => next(),
     requestPasswordResetOtp: async (email, ip) => otp.requestPasswordResetOtp(email, ip),
     reservePasswordResetRequest: async (email, ip) => otp.reservePasswordResetRequest(email, ip),
     verifyPasswordResetOtp: async (email, code) => otp.verifyPasswordResetOtp(email, code),
@@ -411,6 +412,21 @@ test("invalid reset tokens are rejected before saving a password", async () => {
   })
   assert.equal(response.status, 401)
   assert.deepEqual(response.body, { error: "Authentication failed" })
+})
+
+test("Google link requires authentication and strict input", async () => {
+  const fixture = createFixture()
+  const missingAuth = await request(makeApp(fixture.dependencies), "POST", "/api/auth/google/link", {
+    idToken: "google-id-token-test-value-123456",
+    currentPassword: "correct-password",
+  })
+  assert.equal(missingAuth.status, 401)
+
+  const invalidBody = await request(makeApp(fixture.dependencies), "POST", "/api/auth/google/link", {
+    idToken: "google-id-token-test-value-123456",
+    unexpected: true,
+  })
+  assert.equal(invalidBody.status, 400)
 })
 
 test("signup request normalizes input and sends an OTP", async () => {

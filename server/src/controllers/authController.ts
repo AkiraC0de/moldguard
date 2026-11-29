@@ -18,11 +18,14 @@ import type {
   PasswordResetRequestInput,
   PasswordResetConfirmInput,
   PasswordResetSaveInput,
+  GoogleLinkInput,
+  GoogleUnlinkInput,
 } from "../validations/authValidations.js"
 import { refreshSession, revokeSession } from "../services/auth/sessionService.js"
 import { requestPasswordResetOtp, reservePasswordResetRequest, verifyPasswordResetOtp } from "../services/auth/otpService.js"
 import { createPasswordResetTokenService } from "../services/auth/passwordResetTokenService.js"
 import { redisClient } from "../lib/redis.js"
+import { defaultGoogleAccountLinkService } from "../services/auth/googleAccountLinkService.js"
 
 export interface AuthOtpService {
   requestSignupOtp(email: string, ip: string): Promise<void>
@@ -44,6 +47,8 @@ export interface AuthControllerDependencies {
   verifyPasswordResetOtp?(email: string, code: string): Promise<void>
   createPasswordResetToken?(userId: string): Promise<string>
   consumePasswordResetToken?(token: string): Promise<{ userId: string }>
+  linkGoogleAccount?(userId: string, idToken: string, currentPassword: string): Promise<void>
+  unlinkGoogleAccount?(userId: string, currentPassword: string): Promise<void>
 }
 
 function clientIp(request: Request): string {
@@ -192,7 +197,27 @@ export function createAuthController(dependencies: AuthControllerDependencies) {
     }, next)
   }
 
-  return { requestSignup, verifySignup, resendSignup, signin, google, refresh, logout, requestPasswordReset, verifyPasswordReset, savePasswordReset }
+  const linkGoogle: RequestHandler = (request, response, next) => {
+    const input = request.body as GoogleLinkInput
+    run(async () => {
+      const userId = request.auth?.userId
+      if (!userId) throw new AuthenticationError("Authentication required")
+      await (dependencies.linkGoogleAccount ?? defaultGoogleAccountLinkService.linkGoogleAccount)(userId, input.idToken, input.currentPassword)
+      response.status(204).send()
+    }, next)
+  }
+
+  const unlinkGoogle: RequestHandler = (request, response, next) => {
+    const input = request.body as GoogleUnlinkInput
+    run(async () => {
+      const userId = request.auth?.userId
+      if (!userId) throw new AuthenticationError("Authentication required")
+      await (dependencies.unlinkGoogleAccount ?? defaultGoogleAccountLinkService.unlinkGoogleAccount)(userId, input.currentPassword)
+      response.status(204).send()
+    }, next)
+  }
+
+  return { requestSignup, verifySignup, resendSignup, signin, google, refresh, logout, requestPasswordReset, verifyPasswordReset, savePasswordReset, linkGoogle, unlinkGoogle }
 }
 
 const defaultPasswordResetTokenService = createPasswordResetTokenService({ redis: redisClient })
