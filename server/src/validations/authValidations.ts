@@ -27,8 +27,6 @@ export const signupRequestSchema = z.strictObject({
 
 export const signupVerifySchema = z.strictObject({
   email: normalizedEmail,
-  displayName,
-  password,
   code: verificationCode,
 })
 

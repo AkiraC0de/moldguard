@@ -24,11 +24,14 @@ import type {
 import { refreshSession, revokeSession } from "../services/auth/sessionService.js"
 import { requestPasswordResetOtp, reservePasswordResetRequest, verifyPasswordResetOtp } from "../services/auth/otpService.js"
 import { createPasswordResetTokenService } from "../services/auth/passwordResetTokenService.js"
+import { hashPassword } from "../services/auth/passwordService.js"
 import { redisClient } from "../lib/redis.js"
 import { defaultGoogleAccountLinkService } from "../services/auth/googleAccountLinkService.js"
+import { pendingSignupService, type PendingSignupInput } from "../services/auth/pendingSignupService.js"
+import type { PendingSignupService } from "../services/auth/pendingSignupService.js"
 
 export interface AuthOtpService {
-  requestSignupOtp(email: string, ip: string): Promise<void>
+  requestSignupOtp(email: string, ip: string, pendingInput?: PendingSignupInput): Promise<void>
   reserveSignupRequest(email: string, ip: string): Promise<void>
   verifySignupOtp(email: string, code: string): Promise<void>
   resendSignupOtp(email: string, ip: string): Promise<void>
@@ -38,6 +41,8 @@ export interface AuthOtpService {
 export interface AuthControllerDependencies {
   otpService: AuthOtpService
   userService: UserService
+  pendingSignup?: PendingSignupService
+  hashPassword?: (password: string) => Promise<string>
   createSession(userId: string, metadata: SessionMetadata): Promise<SessionResponse>
   authenticateGoogle?(idToken: string, metadata: SessionMetadata): Promise<SessionResponse>
   refreshSession?(refreshToken: string, metadata: SessionMetadata): Promise<SessionResponse>
@@ -84,12 +89,19 @@ function run<T>(operation: () => Promise<T>, next: NextFunction): void {
 }
 
 export function createAuthController(dependencies: AuthControllerDependencies) {
+  const signupPending = dependencies.pendingSignup ?? pendingSignupService
+  const signupHashPassword = dependencies.hashPassword ?? hashPassword
+
   const requestSignup: RequestHandler = (request, response, next) => {
     const input = request.body as SignupRequestInput
     run(async () => {
       const existingUser = await dependencies.userService.findByEmail(input.email)
       if (existingUser === null) {
-        await dependencies.otpService.requestSignupOtp(input.email, clientIp(request))
+        await dependencies.otpService.requestSignupOtp(input.email, clientIp(request), {
+          email: input.email,
+          displayName: input.displayName,
+          passwordHash: await signupHashPassword(input.password),
+        })
       } else {
         await dependencies.otpService.reserveSignupRequest(input.email, clientIp(request))
       }
@@ -103,11 +115,10 @@ export function createAuthController(dependencies: AuthControllerDependencies) {
     const input = request.body as SignupVerifyInput
     run(async () => {
       await dependencies.otpService.verifySignupOtp(input.email, input.code)
-      const user = await dependencies.userService.createVerifiedUser({
-        email: input.email,
-        displayName: input.displayName,
-        password: input.password,
-      })
+      const pending = await signupPending.get(input.email)
+      if (pending === null) throw new OtpError("expired", "Invalid or expired verification code")
+      const user = await dependencies.userService.createVerifiedUserFromHash(pending)
+      await signupPending.deleteIfReservationMatches(input.email, pending.reservationId)
       const session = await dependencies.createSession(user.id, sessionMetadata(request))
       response.status(201).json(session)
     }, next)

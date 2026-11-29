@@ -21,6 +21,7 @@ import {
   type OtpRedisClient,
 } from "../services/auth/otpService.js"
 import { hashPassword, verifyPassword } from "../services/auth/passwordService.js"
+import { type PendingSignupService } from "../services/auth/pendingSignupService.js"
 
 const SESSION: SessionResponse = {
   accessToken: "access-token-test",
@@ -144,6 +145,30 @@ function sameDate(left: Date | null, right: Date | null): boolean {
   return left?.getTime() === right?.getTime()
 }
 
+class FakePendingSignupService implements PendingSignupService {
+  record: { email: string; displayName: string; passwordHash: string; reservationId: string } | null = null
+
+  async store(input: { email: string; displayName: string; passwordHash: string }, reservationId: string): Promise<void> {
+    this.record = { ...input, reservationId }
+  }
+
+  async get(): Promise<typeof this.record> {
+    return this.record
+  }
+
+  async deleteIfReservationMatches(_email: string, reservationId: string): Promise<boolean> {
+    if (this.record?.reservationId !== reservationId) return false
+    this.record = null
+    return true
+  }
+
+  async rebindReservation(_email: string, previousReservationId: string, reservationId: string): Promise<boolean> {
+    if (this.record?.reservationId !== previousReservationId) return false
+    this.record = { ...this.record, reservationId }
+    return true
+  }
+}
+
 class FakeOtpService {
   readonly requests: Array<{ email: string; ip: string }> = []
   readonly reservedRequests: Array<{ email: string; ip: string }> = []
@@ -155,7 +180,7 @@ class FakeOtpService {
   readonly resetVerifications: Array<{ email: string; code: string }> = []
   acceptedCode = "123456"
 
-  async requestSignupOtp(email: string, ip: string): Promise<void> {
+  async requestSignupOtp(email: string, ip: string, _pendingInput?: unknown): Promise<void> {
     this.requests.push({ email, ip })
   }
 
@@ -225,6 +250,7 @@ function createFixture(options: {
 } = {}) {
   const database = options.database ?? new FakeAuthDatabase()
   const otp = options.otp ?? new FakeOtpService()
+  const pendingSignup = new FakePendingSignupService()
   let verificationCalls = 0
   const verificationHashes: string[] = []
   const userService = options.userService ?? createUserService({
@@ -239,6 +265,8 @@ function createFixture(options: {
   const dependencies: AuthRouterDependencies = {
     otpService: otp,
     userService,
+    pendingSignup,
+    hashPassword: async () => "argon2id-test-hash",
     createSession: async () => SESSION,
     signinRateLimiter: (_request, _response, next) => next(),
     googleLinkRateLimiter: (_request, _response, next) => next(),
@@ -250,6 +278,7 @@ function createFixture(options: {
     database,
     otp,
     userService,
+    pendingSignup,
     dependencies,
     verificationCalls: () => verificationCalls,
     verificationHashes,
@@ -436,6 +465,7 @@ test("signup request normalizes input and sends an OTP", async () => {
   assert.equal(response.status, 202)
   assert.equal(response.body.message, "If the account can be created, a verification code will be sent.")
   assert.deepEqual(fixture.otp.requests[0], { email: "person@example.com", ip: "127.0.0.1" })
+  assert.equal(fixture.database.users.length, 0)
 })
 
 test("signup request uses the same generic response for an existing account", async () => {
@@ -460,8 +490,13 @@ test("existing-account signup request reserves the OTP quota without sending", a
 
 test("signup verification creates user and credential transactionally, then returns a session", async () => {
   const fixture = createFixture()
+  await (fixture.pendingSignup as FakePendingSignupService).store({
+    email: "person@example.com",
+    displayName: "Person Example",
+    passwordHash: "argon2id-test-hash",
+  }, "test-reservation")
   const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/signup/verify", {
-    ...signupBody,
+    email: "person@example.com",
     code: "123456",
   })
 
@@ -477,8 +512,13 @@ test("signup verification creates user and credential transactionally, then retu
 test("signup verification maps a duplicate race to a generic conflict", async () => {
   const fixture = createFixture()
   fixture.database.addUser({ email: "person@example.com", password: "correct-password" })
+  await (fixture.pendingSignup as FakePendingSignupService).store({
+    email: "person@example.com",
+    displayName: "Person Example",
+    passwordHash: "argon2id-test-hash",
+  }, "test-reservation")
   const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/signup/verify", {
-    ...signupBody,
+    email: "person@example.com",
     code: "123456",
   })
 
@@ -511,12 +551,24 @@ test("existing-account signup resend reserves the OTP quota without sending", as
 test("signup verification returns a generic client error for a valid-format wrong OTP", async () => {
   const fixture = createFixture()
   const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/signup/verify", {
-    ...signupBody,
+    email: "person@example.com",
     code: "654321",
   })
 
   assert.equal(response.status, 400)
   assert.deepEqual(response.body, { error: "Invalid verification code" })
+  assert.equal(fixture.database.users.length, 0)
+})
+
+test("signup verification rejects a missing pending signup without creating a user", async () => {
+  const fixture = createFixture()
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/signup/verify", {
+    email: "person@example.com",
+    code: "123456",
+  })
+
+  assert.equal(response.status, 400)
+  assert.deepEqual(response.body, { error: "Invalid or expired verification code" })
   assert.equal(fixture.database.users.length, 0)
 })
 
@@ -657,8 +709,10 @@ test("local auth routes complete a signup and signin flow with OTP and database 
   const database = new FakeAuthDatabase()
   const redis = new FixtureOtpRedis()
   const delivered: string[] = []
+  const fixturePendingSignup = new FakePendingSignupService()
   const otpService = createOtpService({
     redis,
+    pendingSignup: fixturePendingSignup,
     secret: "route-integration-otp-secret-that-is-long-enough",
     randomInt: () => 123456,
     sendEmail: async message => {
@@ -667,6 +721,8 @@ test("local auth routes complete a signup and signin flow with OTP and database 
   })
   const userService = createUserService({ database: database as unknown as AuthDatabase, hashPassword, verifyPassword })
   const fixture = createFixture({ database, otp: otpService as unknown as FakeOtpService, userService })
+  fixture.dependencies.pendingSignup = fixturePendingSignup
+  fixture.dependencies.hashPassword = hashPassword
   const app = makeApp(fixture.dependencies)
 
   const requestResponse = await request(app, "POST", "/api/auth/signup/request", signupBody)
@@ -674,7 +730,7 @@ test("local auth routes complete a signup and signin flow with OTP and database 
   assert.equal(delivered.length, 1)
 
   const verifyResponse = await request(app, "POST", "/api/auth/signup/verify", {
-    ...signupBody,
+    email: signupBody.email,
     code: "123456",
   })
   assert.equal(verifyResponse.status, 201)

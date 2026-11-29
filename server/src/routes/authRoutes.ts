@@ -1,6 +1,6 @@
 import express, { type RequestHandler } from "express"
 import { createAuthController, type AuthControllerDependencies } from "../controllers/authController.js"
-import { requestSignupOtp, reserveSignupRequest, reserveSignupResend, resendSignupOtp, verifySignupOtp } from "../services/auth/otpService.js"
+import { createOtpService } from "../services/auth/otpService.js"
 import { createSession } from "../services/auth/sessionService.js"
 import { authenticateGoogle } from "../services/auth/googleAuthService.js"
 import { createUserService } from "../services/userServices.js"
@@ -21,6 +21,9 @@ import {
 } from "../validations/authValidations.js"
 import { validateBody } from "../middleware/validate.js"
 import { authenticate } from "../middleware/authenticate.js"
+import { pendingSignupService } from "../services/auth/pendingSignupService.js"
+
+const defaultOtpService = createOtpService({ pendingSignup: pendingSignupService })
 
 export interface AuthRouterDependencies extends AuthControllerDependencies {
   signinRateLimiter: RequestHandler
@@ -30,13 +33,14 @@ export interface AuthRouterDependencies extends AuthControllerDependencies {
 function createDefaultDependencies(): AuthRouterDependencies {
   return {
     otpService: {
-      requestSignupOtp,
-      reserveSignupRequest,
-      verifySignupOtp,
-      resendSignupOtp,
-      reserveSignupResend,
+      requestSignupOtp: defaultOtpService.requestSignupOtp,
+      reserveSignupRequest: defaultOtpService.reserveSignupRequest,
+      verifySignupOtp: defaultOtpService.verifySignupOtp,
+      resendSignupOtp: defaultOtpService.resendSignupOtp,
+      reserveSignupResend: defaultOtpService.reserveSignupResend,
     },
     userService: createUserService(),
+    pendingSignup: pendingSignupService,
     createSession,
     authenticateGoogle,
     signinRateLimiter: createSigninRateLimiter(),

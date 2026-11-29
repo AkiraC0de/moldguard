@@ -106,9 +106,16 @@ export interface CreateVerifiedUserInput {
   password: string
 }
 
+export interface CreateVerifiedUserFromHashInput {
+  email: string
+  displayName: string
+  passwordHash: string
+}
+
 export interface UserService {
   findByEmail(email: string): Promise<AuthUserRecord | null>
   createVerifiedUser(input: CreateVerifiedUserInput): Promise<{ id: string }>
+  createVerifiedUserFromHash(input: CreateVerifiedUserFromHashInput): Promise<{ id: string }>
   authenticatePassword(email: string, password: string): Promise<AuthUserRecord>
   resetPassword(email: string, newPassword: string): Promise<void>
   resetPasswordById(userId: string, newPassword: string): Promise<void>
@@ -198,6 +205,11 @@ export function createUserService(dependencies: {
   async function createVerifiedUser(input: CreateVerifiedUserInput): Promise<{ id: string }> {
     const passwordHash = await hashPassword(input.password)
 
+    return createVerifiedUserFromHash({ email: input.email, displayName: input.displayName, passwordHash })
+  }
+
+  async function createVerifiedUserFromHash(input: CreateVerifiedUserFromHashInput): Promise<{ id: string }> {
+
     try {
       return await database.$transaction(async transaction => {
         const user = await transaction.user.create({
@@ -213,7 +225,7 @@ export function createUserService(dependencies: {
         await transaction.userCredential.create({
           data: {
             userId: user.id,
-            passwordHash,
+            passwordHash: input.passwordHash,
             failedAttempts: 0,
             lockedUntil: null,
           },
@@ -405,13 +417,14 @@ export function createUserService(dependencies: {
     return resetPasswordById(user.id, newPassword)
   }
 
-  return { findByEmail, createVerifiedUser, authenticatePassword, resetPassword, resetPasswordById }
+  return { findByEmail, createVerifiedUser, createVerifiedUserFromHash, authenticatePassword, resetPassword, resetPasswordById }
 }
 
 const defaultUserService = createUserService()
 
 export const findUserByEmail = defaultUserService.findByEmail
 export const createVerifiedUser = defaultUserService.createVerifiedUser
+export const createVerifiedUserFromHash = defaultUserService.createVerifiedUserFromHash
 export const authenticatePassword = defaultUserService.authenticatePassword
 export const resetPassword = defaultUserService.resetPassword
 export const resetPasswordById = defaultUserService.resetPasswordById
