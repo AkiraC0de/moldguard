@@ -73,7 +73,6 @@ test("executes OTP Lua scripts against the dedicated test Redis", async testCont
     })
     const service = createOtpService({
       redis,
-      pendingSignup: pendingSignupService,
       secret: TEST_SECRET,
       randomInt: () => 123456,
       sendEmail: async message => {
@@ -106,14 +105,23 @@ test("executes OTP Lua scripts against the dedicated test Redis", async testCont
       error => error instanceof Error && error.message === "sender unavailable",
     )
     assert.equal(await client.get(buildOtpChallengeKey(failedEmail)), null)
-    assert.equal(await client.get(`auth:signup-resend:${failedEmail}`), null)
+    assert.equal(await client.get(`auth:signup-resend:${failedEmail}`), "1")
     assert.equal(await client.get(`auth:signup-send-email:${failedEmail}`), "1")
 
     await service.reserveSignupRequest(existingEmail, "198.51.100.25")
     assert.equal(await client.get(buildOtpChallengeKey(existingEmail)), null)
     assert.equal(await client.get(`auth:signup-resend:${existingEmail}`), "1")
 
-    await service.requestSignupOtp(pendingEmail, ip, {
+    const pendingService = createOtpService({
+      redis,
+      pendingSignup: pendingSignupService,
+      secret: TEST_SECRET,
+      randomInt: () => 123456,
+      sendEmail: async message => {
+        emails.push(message.text ?? "")
+      },
+    })
+    await pendingService.requestSignupOtp(pendingEmail, ip, {
       email: pendingEmail,
       displayName: "Live Pending",
       passwordHash: "$argon2id$v=19$m=65536,t=3,p=4$hash",
@@ -122,6 +130,11 @@ test("executes OTP Lua scripts against the dedicated test Redis", async testCont
     const pendingRaw = await client.get(buildPendingSignupKey(pendingEmail))
     assert.equal(pendingRaw?.includes("$argon2id$"), true)
     assert.equal(pendingRaw?.includes("Live Pending"), true)
+
+    const reservationId = await service.verifySignupOtp(pendingEmail, "123456")
+    assert.equal(typeof reservationId, "string")
+    assert.equal(await pendingSignupService.get(pendingEmail) !== null, true)
+    assert.equal(await client.get(buildPendingSignupKey(pendingEmail)) !== null, true)
   } finally {
     await client.del(redisKeys)
     await client.quit()

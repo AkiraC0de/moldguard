@@ -16,6 +16,7 @@ import {
   OTP_READ_SCRIPT,
   OTP_REQUEST_SCRIPT,
   OTP_VERIFY_SCRIPT,
+  OTP_VERIFY_SIGNUP_SCRIPT,
   OtpError,
   createOtpService,
   type OtpRedisClient,
@@ -152,7 +153,16 @@ class FakePendingSignupService implements PendingSignupService {
     this.record = { ...input, reservationId }
   }
 
+  async storeIfChallengeMatches(input: { email: string; displayName: string; passwordHash: string }, reservationId: string): Promise<boolean> {
+    await this.store(input, reservationId)
+    return true
+  }
+
   async get(): Promise<typeof this.record> {
+    return this.record
+  }
+
+  async consumeIfReservationMatches(): Promise<typeof this.record> {
     return this.record
   }
 
@@ -162,7 +172,7 @@ class FakePendingSignupService implements PendingSignupService {
     return true
   }
 
-  async rebindReservation(_email: string, previousReservationId: string, reservationId: string): Promise<boolean> {
+  async rebindReservation(_email: string, previousReservationId: string, reservationId: string, _challengeKey: string): Promise<boolean> {
     if (this.record?.reservationId !== previousReservationId) return false
     this.record = { ...this.record, reservationId }
     return true
@@ -178,19 +188,22 @@ class FakeOtpService {
   readonly resetRequests: Array<{ email: string; ip: string }> = []
   readonly reservedResetRequests: Array<{ email: string; ip: string }> = []
   readonly resetVerifications: Array<{ email: string; code: string }> = []
+  readonly reservations = new Map<string, string>()
   acceptedCode = "123456"
 
   async requestSignupOtp(email: string, ip: string, _pendingInput?: unknown): Promise<void> {
     this.requests.push({ email, ip })
+    this.reservations.set(email, "test-reservation")
   }
 
   async reserveSignupRequest(email: string, ip: string): Promise<void> {
     this.reservedRequests.push({ email, ip })
   }
 
-  async verifySignupOtp(email: string, code: string): Promise<void> {
+  async verifySignupOtp(email: string, code: string): Promise<string> {
     this.verifications.push({ email, code })
     if (code !== this.acceptedCode) throw new OtpError("invalid", "Invalid verification code")
+    return this.reservations.get(email) ?? "test-reservation"
   }
 
   async resendSignupOtp(email: string, ip: string): Promise<void> {
@@ -226,6 +239,18 @@ class FixtureOtpRedis implements OtpRedisClient {
     }
     if (script === OTP_READ_SCRIPT) {
       return this.values.get(options.keys[0]) ?? null
+    }
+    if (script === OTP_VERIFY_SIGNUP_SCRIPT) {
+      const rawChallenge = this.values.get(options.keys[0])
+      if (rawChallenge === undefined) return [-1, 0, ""]
+      const challenge = JSON.parse(rawChallenge) as { reservationId: string; createdAt: number }
+      const snapshot = JSON.parse(options.arguments[0]) as { reservationId: string; createdAt: number }
+      if (challenge.reservationId !== snapshot.reservationId || challenge.createdAt !== snapshot.createdAt) return [-3, 0, ""]
+      if (options.arguments[1] === "1") {
+        this.values.delete(options.keys[0])
+        return [1, 0, ""]
+      }
+      return [0, 1, ""]
     }
     if (script === OTP_VERIFY_SCRIPT) {
       const rawChallenge = this.values.get(options.keys[0])

@@ -13,6 +13,7 @@ import {
   OTP_RESEND_SCRIPT,
   OTP_READ_SCRIPT,
   OTP_VERIFY_SCRIPT,
+  OTP_VERIFY_SIGNUP_SCRIPT,
   OtpError,
   buildOtpChallengeKey,
   buildPasswordResetOtpKey,
@@ -57,6 +58,10 @@ class FakeRedis implements OtpRedisClient {
     }
     if (script === OTP_RESEND_SCRIPT) {
       return this.reserveResend(keys, args)
+    }
+    if (script === OTP_VERIFY_SIGNUP_SCRIPT) {
+      const result = this.verify(keys, args)
+      return result
     }
     if (script === OTP_VERIFY_SCRIPT) {
       return this.verify(keys, args)
@@ -219,7 +224,16 @@ class PendingSignupFixture implements PendingSignupService {
     this.record = { ...input, reservationId }
   }
 
+  async storeIfChallengeMatches(input: PendingSignupInput, reservationId: string): Promise<boolean> {
+    await this.store(input, reservationId)
+    return true
+  }
+
   async get(): Promise<PendingSignupRecord | null> {
+    return this.record
+  }
+
+  async consumeIfReservationMatches(): Promise<PendingSignupRecord | null> {
     return this.record
   }
 
@@ -229,7 +243,7 @@ class PendingSignupFixture implements PendingSignupService {
     return true
   }
 
-  async rebindReservation(_email: string, previousReservationId: string, reservationId: string): Promise<boolean> {
+  async rebindReservation(_email: string, previousReservationId: string, reservationId: string, _challengeKey: string): Promise<boolean> {
     if (this.record?.reservationId !== previousReservationId) return false
     this.record = { ...this.record, reservationId }
     return true
@@ -258,7 +272,8 @@ test("accepts a valid signup code once and stores only its HMAC digest", async (
   assert.equal(typeof storedChallenge.createdAt, "number")
   assert.equal(typeof storedChallenge.reservationId, "string")
 
-  await service.verifySignupOtp(email, "123456")
+  const reservationId = await service.verifySignupOtp(email, "123456")
+  assert.equal(reservationId, storedChallenge.reservationId)
   await assert.rejects(
     service.verifySignupOtp(email, "123456"),
     error => error instanceof OtpError && error.kind === "expired",

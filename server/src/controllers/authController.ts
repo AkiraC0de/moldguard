@@ -33,7 +33,7 @@ import type { PendingSignupService } from "../services/auth/pendingSignupService
 export interface AuthOtpService {
   requestSignupOtp(email: string, ip: string, pendingInput?: PendingSignupInput): Promise<void>
   reserveSignupRequest(email: string, ip: string): Promise<void>
-  verifySignupOtp(email: string, code: string): Promise<void>
+  verifySignupOtp(email: string, code: string): Promise<string>
   resendSignupOtp(email: string, ip: string): Promise<void>
   reserveSignupResend(email: string, ip: string): Promise<void>
 }
@@ -114,9 +114,9 @@ export function createAuthController(dependencies: AuthControllerDependencies) {
   const verifySignup: RequestHandler = (request, response, next) => {
     const input = request.body as SignupVerifyInput
     run(async () => {
-      await dependencies.otpService.verifySignupOtp(input.email, input.code)
+      const reservationId = await dependencies.otpService.verifySignupOtp(input.email, input.code)
       const pending = await signupPending.get(input.email)
-      if (pending === null) throw new OtpError("expired", "Invalid or expired verification code")
+      if (pending === null || pending.reservationId !== reservationId) throw new OtpError("expired", "Invalid or expired verification code")
       const user = await dependencies.userService.createVerifiedUserFromHash(pending)
       await signupPending.deleteIfReservationMatches(input.email, pending.reservationId)
       const session = await dependencies.createSession(user.id, sessionMetadata(request))

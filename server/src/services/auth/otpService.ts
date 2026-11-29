@@ -31,7 +31,7 @@ local challenge = cjson.decode(raw)
 if challenge.reservationId ~= ARGV[1] then
   return 0
 end
-redis.call('DEL', KEYS[1], KEYS[2])
+redis.call('DEL', KEYS[1])
 return 1
 `
 
@@ -129,6 +129,57 @@ end
 redis.call('SET', KEYS[1], cjson.encode(challenge))
 redis.call('PEXPIRE', KEYS[1], ttl)
 return {0, attempts}
+`
+
+export const OTP_VERIFY_SIGNUP_SCRIPT = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  return {-1, 0, ''}
+end
+
+local challenge = cjson.decode(raw)
+local snapshot = cjson.decode(ARGV[1])
+if challenge.reservationId ~= snapshot.reservationId or challenge.createdAt ~= snapshot.createdAt then
+  return {-3, 0, ''}
+end
+
+local attempts = tonumber(challenge.attempts or 0)
+local maxAttempts = tonumber(ARGV[3])
+if attempts >= maxAttempts then
+  redis.call('DEL', KEYS[1])
+  return {-2, attempts, ''}
+end
+
+if ARGV[2] == '1' then
+  local pending = redis.call('GET', KEYS[2])
+  if not pending then
+    redis.call('DEL', KEYS[1])
+    return {-4, attempts, ''}
+  end
+  local pendingRecord = cjson.decode(pending)
+  if pendingRecord.reservationId ~= challenge.reservationId then
+    redis.call('DEL', KEYS[1])
+    return {-4, attempts, ''}
+  end
+  redis.call('DEL', KEYS[1])
+  return {1, attempts, pending}
+end
+
+attempts = attempts + 1
+if attempts >= maxAttempts then
+  redis.call('DEL', KEYS[1])
+  return {-2, attempts, ''}
+end
+
+challenge.attempts = attempts
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl <= 0 then
+  redis.call('DEL', KEYS[1])
+  return {-1, attempts, ''}
+end
+redis.call('SET', KEYS[1], cjson.encode(challenge))
+redis.call('PEXPIRE', KEYS[1], ttl)
+return {0, attempts, ''}
 `
 
 export interface OtpRedisClient {
@@ -344,7 +395,7 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
     if (result !== 0 && result !== 1) {
       throw new Error("Redis OTP cleanup returned an invalid result")
     }
-    if (pendingSignup !== undefined) {
+    if (result === 1 && pendingSignup !== undefined) {
       await pendingSignup.deleteIfReservationMatches(email, parsedChallenge.reservationId)
     }
   }
@@ -381,7 +432,17 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
     if (pendingInput !== undefined) {
       if (pendingSignup === undefined) throw new Error("Pending signup service is unavailable")
       const reservationId = (JSON.parse(challenge) as { reservationId: string }).reservationId
-      await pendingSignup.store({ ...pendingInput, email: normalizedEmail }, reservationId)
+      try {
+        const stored = await pendingSignup.storeIfChallengeMatches(
+          { ...pendingInput, email: normalizedEmail },
+          reservationId,
+          buildOtpChallengeKey(normalizedEmail),
+        )
+        if (!stored) throw new Error("Pending signup storage failed")
+      } catch (error) {
+        await cleanupFailedDelivery(normalizedEmail, challenge)
+        throw error
+      }
     }
     await sendReservedChallenge(normalizedEmail, challenge, code)
   }
@@ -404,9 +465,23 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
     )
     if (pendingSignup !== undefined) {
       const current = await pendingSignup.get(normalizedEmail)
+      if (current === null) {
+        await cleanupFailedDelivery(normalizedEmail, challenge)
+        throw new Error("Pending signup is unavailable")
+      }
       if (current !== null) {
         const reservationId = (JSON.parse(challenge) as { reservationId: string }).reservationId
-        await pendingSignup.rebindReservation(normalizedEmail, current.reservationId, reservationId)
+        const rebound = await pendingSignup.rebindReservation(
+          normalizedEmail,
+          current.reservationId,
+          reservationId,
+          buildOtpChallengeKey(normalizedEmail),
+        )
+        if (!rebound) {
+          await cleanupFailedDelivery(normalizedEmail, challenge)
+          await pendingSignup.deleteIfReservationMatches(normalizedEmail, current.reservationId)
+          throw new Error("Pending signup rebind failed")
+        }
       }
     }
     await sendReservedChallenge(normalizedEmail, challenge, code)
@@ -417,7 +492,7 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
     await reserveChallenge(OTP_RESEND_SCRIPT, normalizedEmail, ip, "", true)
   }
 
-  async function verifySignupOtp(email: string, code: string): Promise<void> {
+  async function verifySignupOtp(email: string, code: string): Promise<string> {
     const normalizedEmail = normalizeOtpEmail(email)
     assertCodeFormat(code)
 
@@ -439,8 +514,9 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
     const matches = storedDigest.length === candidateDigest.length
       && timingSafeEqual(comparableStoredDigest, candidateDigest)
 
-    const result = assertRedisResult(await redis.eval(OTP_VERIFY_SCRIPT, {
-      keys: [challengeKey],
+    const verifyScript = pendingSignup === undefined ? OTP_VERIFY_SCRIPT : OTP_VERIFY_SIGNUP_SCRIPT
+    const result = parseRedisResult(await redis.eval(verifyScript, {
+      keys: pendingSignup === undefined ? [challengeKey] : [challengeKey, `auth:signup-pending:${normalizedEmail}`],
       arguments: [
         rawChallenge,
         matches ? "1" : "0",
@@ -448,7 +524,8 @@ export function createOtpService(dependencies: OtpServiceDependencies = {}) {
       ],
     }))
 
-    if (result === 1) return
+    if (result === 1) return challenge.reservationId
+    if (result === -4) throw new OtpError("expired", "Invalid or expired verification code")
     if (result === -2) {
       throw new OtpError("locked", "Too many invalid verification attempts")
     }
