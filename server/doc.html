@@ -166,6 +166,8 @@
         <a href="#route-map">Route map</a>
         <a href="#signup">Signup</a>
         <a href="#signin">Sign in</a>
+        <a href="#google">Google sign in</a>
+        <a href="#google-linking">Google linking</a>
         <a href="#password-reset">Password reset</a>
         <a href="#sessions">Sessions</a>
         <div class="nav-label">Internals</div>
@@ -188,13 +190,13 @@
 
         <div class="notice">
           <div class="icon">!</div>
-          <div><strong>Scope</strong><p>This documents the current server implementation, not a proposed API. The mobile app is not connected to these routes yet. Source references point into <code>server/src/</code>; the route examples follow <a href="server/README.md">server/README.md</a>.</p></div>
+          <div><strong>Scope</strong><p>This documents the current server implementation, not a proposed API. The mobile app is not connected to these routes yet. Source references point into <code>src/</code>; the route examples follow <a href="README.md">README.md</a>.</p></div>
         </div>
 
         <section aria-labelledby="at-a-glance">
           <h2 id="at-a-glance">At a glance</h2>
           <div class="grid three">
-            <div class="card"><div class="stat">10</div><div class="stat-label">mounted authentication routes</div></div>
+            <div class="card"><div class="stat">12</div><div class="stat-label">mounted authentication routes</div></div>
             <div class="card"><div class="stat">POST</div><div class="stat-label">method used by every current route</div></div>
             <div class="card"><div class="stat">3</div><div class="stat-label">state stores: PostgreSQL, Redis, JWT</div></div>
           </div>
@@ -205,7 +207,7 @@
 
         <section aria-labelledby="architecture">
           <h2 id="architecture">How the server works</h2>
-          <p>The process entry point is <code>server/src/index.ts</code>. Startup is deliberately dependency-first: the process checks PostgreSQL, connects to Redis, pings Redis, and only then starts listening on <code>env.PORT</code>.</p>
+          <p>The process entry point is <code>src/index.ts</code>. Startup is deliberately dependency-first: the process checks PostgreSQL, connects to Redis, pings Redis, and only then starts listening on <code>env.PORT</code>.</p>
           <div class="flow" aria-label="Server startup flow">
             <div class="flow-step"><b>1. Load config</b><span>Zod validates environment values and server secrets.</span></div>
             <div class="flow-step"><b>2. Check PostgreSQL</b><span>Runs <code>SELECT 1</code> through Prisma.</span></div>
@@ -214,8 +216,8 @@
             <div class="flow-step"><b>5. Listen</b><span>Starts the HTTP server and registers SIGINT/SIGTERM cleanup.</span></div>
           </div>
           <div class="split">
-            <div class="card"><h3>Database</h3><p>Prisma uses PostgreSQL for users, credentials, and persistent sessions. Passwords are hashed before storage. Refresh tokens are stored as hashes, not plaintext.</p><a class="source" href="server/src/lib/prisma.ts">server/src/lib/prisma.ts</a></div>
-            <div class="card"><h3>Redis</h3><p>Redis backs the shared request limiter, signup/password-reset OTP challenges, resend cooldowns, abuse counters, and short-lived password-reset tokens.</p><a class="source" href="server/src/lib/redis.ts">server/src/lib/redis.ts</a></div>
+            <div class="card"><h3>Database</h3><p>Prisma uses PostgreSQL for users, credentials, and persistent sessions. Passwords are hashed before storage. Refresh tokens are stored as hashes, not plaintext.</p><a class="source" href="src/lib/prisma.ts">src/lib/prisma.ts</a></div>
+            <div class="card"><h3>Redis</h3><p>Redis backs the shared request limiter, signup/password-reset OTP challenges, resend cooldowns, abuse counters, pending signups, and short-lived password-reset tokens.</p><a class="source" href="src/lib/redis.ts">src/lib/redis.ts</a></div>
           </div>
         </section>
 
@@ -234,14 +236,14 @@
       → controller
   → 404 handler
   → centralized error handler</code></pre>
-          <div class="callout"><p><strong>Important:</strong> <code>authenticate</code> exists as reusable bearer-token middleware, but it is not mounted in <code>app.ts</code> and no protected resource routes exist yet. The current API is an authentication surface, not a full authenticated MoldGuard API.</p></div>
-          <a class="source" href="server/src/app.ts">server/src/app.ts</a>
-          <a class="source" href="server/src/middleware/authenticate.ts">server/src/middleware/authenticate.ts</a>
+          <div class="callout"><p><strong>Important:</strong> <code>authenticate</code> is mounted on the Google link and unlink routes. No protected domain-resource routes exist yet, so the current API is still primarily an authentication surface.</p></div>
+          <a class="source" href="src/app.ts">src/app.ts</a>
+          <a class="source" href="src/middleware/authenticate.ts">src/middleware/authenticate.ts</a>
         </section>
 
         <section aria-labelledby="route-map">
           <h2 id="route-map">Route map</h2>
-          <p>All current routes are mounted under <code>/api/auth</code>. Every route is <code>POST</code> and uses strict Zod object validation. Unknown body fields are rejected.</p>
+          <p>All current routes are mounted under <code>/api/auth</code>. Every route is <code>POST</code> and uses strict Zod object validation. Unknown body fields are rejected. The two Google account-management routes also require a valid bearer token.</p>
           <table class="route-table">
             <thead><tr><th>Method</th><th>Path</th><th>Purpose</th><th>Success</th></tr></thead>
             <tbody>
@@ -250,6 +252,8 @@
               <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/signup/resend</span></td><td>Request another signup verification code.</td><td><span class="status">202 Accepted</span></td></tr>
               <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/signin</span></td><td>Authenticate with email and password.</td><td><span class="status">200 OK</span></td></tr>
               <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/google</span></td><td>Verify a Google ID token and create a MoldGuard session.</td><td><span class="status">200 OK</span></td></tr>
+              <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/google/link</span></td><td>Explicitly link a Google identity to the authenticated local account.</td><td><span class="status">204 No Content</span></td></tr>
+              <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/google/unlink</span></td><td>Remove the authenticated account’s Google identity.</td><td><span class="status">204 No Content</span></td></tr>
               <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/refresh</span></td><td>Rotate a refresh token and issue a new token pair.</td><td><span class="status">200 OK</span></td></tr>
               <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/logout</span></td><td>Revoke the supplied refresh-token session.</td><td><span class="status">204 No Content</span></td></tr>
               <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/password-reset/request</span></td><td>Request a password-reset OTP without revealing account existence.</td><td><span class="status">202 Accepted</span></td></tr>
@@ -257,23 +261,23 @@
               <tr><td><span class="method">POST</span></td><td><span class="path">/api/auth/password-reset/confirm</span></td><td>Consume the reset token, save the password, and revoke sessions.</td><td><span class="status">200 OK</span></td></tr>
             </tbody>
           </table>
-          <a class="source" href="server/src/routes/authRoutes.ts">server/src/routes/authRoutes.ts</a>
+          <a class="source" href="src/routes/authRoutes.ts">src/routes/authRoutes.ts</a>
         </section>
 
         <section aria-labelledby="signup">
           <h2 id="signup">Signup and email verification</h2>
-          <p>Signup is a two-step flow. The password is supplied again at verification; the request step does not create the user.</p>
+          <p>Signup is a two-step flow. The request stores a temporary pending signup in Redis; it does not create the PostgreSQL user or credential. The password is hashed with Argon2id before it enters Redis and is never stored plaintext, logged, or emailed.</p>
           <div class="flow">
             <div class="flow-step"><b>Request</b><span>Validate email, name, password. Reserve/send OTP.</span></div>
             <div class="flow-step"><b>Email</b><span>Gmail sends a six-digit code.</span></div>
-            <div class="flow-step"><b>Verify</b><span>Atomically verify and consume the OTP.</span></div>
+            <div class="flow-step"><b>Verify</b><span>Send only email + code; consume the OTP.</span></div>
             <div class="flow-step"><b>Create</b><span>Persist a verified user and password hash.</span></div>
             <div class="flow-step"><b>Session</b><span>Return access + refresh tokens.</span></div>
           </div>
 
           <div class="route-detail" id="signup-request">
             <div class="route-title"><span class="method">POST</span><h3>/api/auth/signup/request</h3><span class="badge green">202</span></div>
-            <p>Looks up the email. For a new address it requests a signup OTP. For an existing address it reserves the request path instead of exposing whether the account exists. The response is intentionally generic.</p>
+            <p>Looks up the email. For a new address it hashes the password, stores the pending signup in Redis, and requests an OTP. For an existing address it reserves the request path instead of exposing whether the account exists. The response is intentionally generic.</p>
             <pre><button class="copy" type="button">Copy</button><code>{
   "email": "user@example.com",
   "displayName": "Example User",
@@ -286,11 +290,9 @@
 
           <div class="route-detail" id="signup-verify">
             <div class="route-title"><span class="method">POST</span><h3>/api/auth/signup/verify</h3><span class="badge green">201</span></div>
-            <p>Verifies the six-digit OTP, creates the verified user, creates a persistent session, and returns a token pair.</p>
+            <p>The verification body must contain only <code>email</code> and <code>code</code>; do not send <code>displayName</code> or <code>password</code> again. The server verifies that the code matches the pending signup reservation, creates the user and credential in one transaction, removes the temporary Redis data, creates a session, and returns a token pair.</p>
             <pre><button class="copy" type="button">Copy</button><code>{
   "email": "user@example.com",
-  "displayName": "Example User",
-  "password": "a-password-at-least-8-characters",
   "code": "123456"
 }
 
@@ -300,13 +302,13 @@
 
           <div class="route-detail" id="signup-resend">
             <div class="route-title"><span class="method">POST</span><h3>/api/auth/signup/resend</h3><span class="badge green">202</span></div>
-            <p>Uses the same anti-enumeration shape as the request route. New addresses can receive a replacement OTP; existing addresses are handled through the reservation path.</p>
+            <p>Uses the same anti-enumeration shape as the request route. New addresses receive a replacement OTP and keep their pending signup bound to the new reservation; existing addresses are handled through the reservation path. If delivery fails, the matching challenge and pending state are cleaned up, while consumed rate-limit counters remain consumed.</p>
             <pre><button class="copy" type="button">Copy</button><code>{ "email": "user@example.com" }
 
 // 202
 { "message": "If the account can be created, a verification code will be sent." }</code></pre>
           </div>
-          <a class="source" href="server/src/controllers/authController.ts#L81">server/src/controllers/authController.ts · signup handlers</a>
+          <a class="source" href="src/controllers/authController.ts#L95">src/controllers/authController.ts · signup handlers</a>
         </section>
 
         <section aria-labelledby="signin">
@@ -326,8 +328,8 @@
               <div class="card"><h3>Email limiter</h3><p><strong>5 failed requests</strong> per normalized email in 15 minutes. The email is hashed for the Redis key.</p></div>
             </div>
           </div>
-          <a class="source" href="server/src/lib/rateLimiter.ts">server/src/lib/rateLimiter.ts</a>
-          <a class="source" href="server/src/services/userServices.ts#L320">server/src/services/userServices.ts · authenticatePassword</a>
+          <a class="source" href="src/lib/rateLimiter.ts">src/lib/rateLimiter.ts</a>
+          <a class="source" href="src/services/userServices.ts#L320">src/services/userServices.ts · authenticatePassword</a>
         </section>
 
         <section aria-labelledby="google">
@@ -346,7 +348,36 @@
               <li>The stable Google <code>sub</code> is the provider identity; client-supplied profile fields are not trusted as proof.</li>
             </ul>
           </div>
-          <a class="source" href="server/src/services/auth/googleAuthService.ts">server/src/services/auth/googleAuthService.ts</a>
+          <a class="source" href="src/services/auth/googleAuthService.ts">src/services/auth/googleAuthService.ts</a>
+        </section>
+
+        <section aria-labelledby="google-linking">
+          <h2 id="google-linking">Google account linking</h2>
+          <p>Linking is explicit. A user must already be signed in with email/password, provide the current password, and pass a Google ID token. Both routes require <code>Authorization: Bearer &lt;accessToken&gt;</code> and use a dedicated Google-link rate limiter.</p>
+          <div class="route-detail">
+            <div class="route-title"><span class="method">POST</span><h3>/api/auth/google/link</h3><span class="badge green">204</span><span class="badge blue">Bearer required</span></div>
+            <p>Verifies the current password and Google token, rejects an identity already owned by another user, and creates the Google identity link. Linking an already-linked identity is idempotent.</p>
+            <pre><button class="copy" type="button">Copy</button><code>Authorization: Bearer &lt;access-token&gt;
+
+{
+  "idToken": "google-id-token",
+  "currentPassword": "a-password-at-least-8-characters"
+}
+
+// 204
+// no response body</code></pre>
+          </div>
+          <div class="route-detail">
+            <div class="route-title"><span class="method">POST</span><h3>/api/auth/google/unlink</h3><span class="badge green">204</span><span class="badge blue">Bearer required</span></div>
+            <p>Verifies the current password and removes the authenticated user’s Google identity.</p>
+            <pre><button class="copy" type="button">Copy</button><code>Authorization: Bearer &lt;access-token&gt;
+
+{ "currentPassword": "a-password-at-least-8-characters" }
+
+// 204
+// no response body</code></pre>
+          </div>
+          <a class="source" href="src/services/auth/googleAccountLinkService.ts">src/services/auth/googleAccountLinkService.ts</a>
         </section>
 
         <section aria-labelledby="password-reset">
@@ -390,15 +421,15 @@
 // 200
 { "message": "Password reset successful. Please sign in again." }</code></pre>
           </div>
-          <a class="source" href="server/src/services/auth/passwordResetTokenService.ts">server/src/services/auth/passwordResetTokenService.ts</a>
-          <a class="source" href="server/src/controllers/authController.ts#L160">server/src/controllers/authController.ts · password-reset handlers</a>
+          <a class="source" href="src/services/auth/passwordResetTokenService.ts">src/services/auth/passwordResetTokenService.ts</a>
+          <a class="source" href="src/controllers/authController.ts#L176">src/controllers/authController.ts · password-reset handlers</a>
         </section>
 
         <section aria-labelledby="sessions">
           <h2 id="sessions">Sessions and tokens</h2>
           <div class="grid">
-            <div class="card"><h3>Access token</h3><p>A signed HS256 JWT. It carries the user subject, issuer, audience, issue time, and expiry. The bearer middleware validates all of these claims.</p><a class="source" href="server/src/services/auth/tokenService.ts">tokenService.ts</a></div>
-            <div class="card"><h3>Refresh token</h3><p>A cryptographically random opaque token. Only its SHA-256 hash is persisted in the user-session table. Refresh rotates it and revokes the old session record.</p><a class="source" href="server/src/services/auth/sessionService.ts">sessionService.ts</a></div>
+            <div class="card"><h3>Access token</h3><p>A signed HS256 JWT. It carries the user subject, issuer, audience, issue time, and expiry. The bearer middleware validates all of these claims.</p><a class="source" href="src/services/auth/tokenService.ts">tokenService.ts</a></div>
+            <div class="card"><h3>Refresh token</h3><p>A cryptographically random opaque token. Only its SHA-256 hash is persisted in the user-session table. Refresh rotates it and revokes the old session record.</p><a class="source" href="src/services/auth/sessionService.ts">sessionService.ts</a></div>
           </div>
           <div class="route-detail">
             <div class="route-title"><span class="method">POST</span><h3>/api/auth/refresh</h3><span class="badge green">200</span></div>
@@ -416,7 +447,7 @@
 // no response body</code></pre>
             <p>Logout revokes the session represented by the supplied refresh token. It does not require an access token.</p>
           </div>
-          <div class="callout warning"><p><strong>Bearer usage:</strong> send an access token to a future protected route with <code>Authorization: Bearer &lt;token&gt;</code>. Today, the route table has no protected resource endpoint to consume it.</p></div>
+          <div class="callout warning"><p><strong>Bearer usage:</strong> send an access token with <code>Authorization: Bearer &lt;access-token&gt;</code>. The current protected routes are Google account link and unlink; domain-resource routes do not exist yet.</p></div>
         </section>
 
         <section aria-labelledby="validation">
@@ -436,8 +467,8 @@
 
 // application error
 { "error": "Authentication required" }</code></pre>
-          <a class="source" href="server/src/validations/authValidations.ts">server/src/validations/authValidations.ts</a>
-          <a class="source" href="server/src/middleware/errorHandler.ts">server/src/middleware/errorHandler.ts</a>
+          <a class="source" href="src/validations/authValidations.ts">src/validations/authValidations.ts</a>
+          <a class="source" href="src/middleware/errorHandler.ts">src/middleware/errorHandler.ts</a>
         </section>
 
         <section aria-labelledby="security">
@@ -445,10 +476,11 @@
           <ul>
             <li><strong>Helmet</strong> adds common HTTP security headers.</li>
             <li><strong>CORS</strong> uses the configured origin and allows credentials.</li>
-            <li><strong>Shared rate limiting</strong> uses Redis, so limits are not split between server processes.</li>
+            <li><strong>Shared rate limiting</strong> uses Redis, so limits are not split between server processes. Google account linking has its own limiter.</li>
             <li><strong>Signin protection</strong> limits both IP and normalized email, and returns the generic invalid-credentials message.</li>
             <li><strong>OTP protection</strong> uses Redis TTLs, HMAC-derived OTP digests, cooldowns, and separate abuse counters.</li>
             <li><strong>Anti-enumeration responses</strong> keep signup and password-reset request responses generic.</li>
+            <li><strong>Pending signup protection</strong> binds the OTP challenge and pending signup record to a reservation ID.</li>
             <li><strong>Token storage</strong> persists refresh-token and password-reset-token hashes rather than raw tokens.</li>
             <li><strong>Atomic one-time use</strong> makes refresh rotation and reset-token consumption safe against reuse.</li>
             <li><strong>Password protection</strong> hashes passwords and resets failed-attempt lock state after a successful password reset.</li>
@@ -481,7 +513,7 @@ npm run test:auth:redis</code></pre></div>
             <li>The mobile app is not connected to this authentication API.</li>
             <li>There are no authenticated user, profile, mold, report, or other domain routes yet.</li>
             <li>Browser Google OAuth callbacks are not implemented; the client must provide the ID token.</li>
-            <li>Google identities are not automatically linked to existing email/password accounts.</li>
+            <li>Google identities are not automatically linked to existing email/password accounts; use the explicit link route.</li>
             <li>Signup emails currently use plain text.</li>
             <li>There is no public endpoint for arbitrary email sending; Gmail is used internally by signup and reset flows.</li>
             <li>There is no health endpoint in the current route map. Startup connectivity checks happen before the server listens.</li>
@@ -490,11 +522,11 @@ npm run test:auth:redis</code></pre></div>
 
         <section aria-labelledby="source-of-truth">
           <h2 id="source-of-truth">Source of truth</h2>
-          <p>For a quick setup and endpoint summary, start with <a href="server/README.md">server/README.md</a>. For exact behavior, the implementation is split across these files:</p>
+          <p>For a quick setup and endpoint summary, start with <a href="README.md">README.md</a>. For exact behavior, the implementation is split across these files:</p>
           <div class="grid three">
-            <div class="card"><h3>Composition</h3><p><a href="server/src/index.ts">index.ts</a><br><a href="server/src/app.ts">app.ts</a><br><a href="server/src/routes/authRoutes.ts">authRoutes.ts</a></p></div>
-            <div class="card"><h3>HTTP behavior</h3><p><a href="server/src/controllers/authController.ts">authController.ts</a><br><a href="server/src/validations/authValidations.ts">authValidations.ts</a><br><a href="server/src/middleware/errorHandler.ts">errorHandler.ts</a></p></div>
-            <div class="card"><h3>Auth state</h3><p><a href="server/src/services/userServices.ts">userServices.ts</a><br><a href="server/src/services/auth/sessionService.ts">sessionService.ts</a><br><a href="server/src/services/auth/otpService.ts">otpService.ts</a></p></div>
+            <div class="card"><h3>Composition</h3><p><a href="src/index.ts">index.ts</a><br><a href="src/app.ts">app.ts</a><br><a href="src/routes/authRoutes.ts">authRoutes.ts</a></p></div>
+            <div class="card"><h3>HTTP behavior</h3><p><a href="src/controllers/authController.ts">authController.ts</a><br><a href="src/validations/authValidations.ts">authValidations.ts</a><br><a href="src/middleware/errorHandler.ts">errorHandler.ts</a></p></div>
+            <div class="card"><h3>Auth state</h3><p><a href="src/services/userServices.ts">userServices.ts</a><br><a href="src/services/auth/sessionService.ts">sessionService.ts</a><br><a href="src/services/auth/otpService.ts">otpService.ts</a></p></div>
           </div>
         </section>
 
