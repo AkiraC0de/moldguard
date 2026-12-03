@@ -29,6 +29,7 @@ import { redisClient } from "../lib/redis.js"
 import { defaultGoogleAccountLinkService } from "../services/auth/googleAccountLinkService.js"
 import { pendingSignupService, type PendingSignupInput } from "../services/auth/pendingSignupService.js"
 import type { PendingSignupService } from "../services/auth/pendingSignupService.js"
+import { profileService, type UserProfile } from "../services/profileService.js"
 
 export interface AuthOtpService {
   requestSignupOtp(email: string, ip: string, pendingInput?: PendingSignupInput): Promise<void>
@@ -54,6 +55,7 @@ export interface AuthControllerDependencies {
   consumePasswordResetToken?(token: string): Promise<{ userId: string }>
   linkGoogleAccount?(userId: string, idToken: string, currentPassword: string): Promise<void>
   unlinkGoogleAccount?(userId: string, currentPassword: string): Promise<void>
+  getProfile?(userId: string): Promise<UserProfile | null>
 }
 
 function clientIp(request: Request): string {
@@ -228,7 +230,24 @@ export function createAuthController(dependencies: AuthControllerDependencies) {
     }, next)
   }
 
-  return { requestSignup, verifySignup, resendSignup, signin, google, refresh, logout, requestPasswordReset, verifyPasswordReset, savePasswordReset, linkGoogle, unlinkGoogle }
+  const me: RequestHandler = (request, response, next) => {
+    run(async () => {
+      const userId = request.auth?.userId
+      if (!userId) throw new AuthenticationError("Authentication required")
+      const profile = await (dependencies.getProfile ?? profileService.getProfile)(userId)
+      if (profile === null) throw new AppError(404, "User not found")
+      response.status(200).json({
+        user: {
+          id: profile.id,
+          email: profile.email,
+          displayName: profile.displayName,
+          avatarUrl: profile.avatarUrl,
+        },
+      })
+    }, next)
+  }
+
+  return { requestSignup, verifySignup, resendSignup, signin, google, refresh, logout, requestPasswordReset, verifyPasswordReset, savePasswordReset, linkGoogle, unlinkGoogle, me }
 }
 
 const defaultPasswordResetTokenService = createPasswordResetTokenService({ redis: redisClient })

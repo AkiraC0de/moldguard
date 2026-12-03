@@ -9,10 +9,11 @@ It currently provides:
 - Google sign-in
 - Password reset by email
 - Session refresh and logout
+- Current user profile (`GET /api/auth/me`, bearer token)
 - Verification emails through Gmail
 - Database and Redis connections
 
-The mobile app is not connected to these routes yet.
+The mobile app in `../app` uses these routes for sign-up, sign-in, Google, password reset, session refresh, and sign-out.
 
 ## Setup
 
@@ -365,5 +366,5 @@ The live Redis test uses the dedicated `TEST_REDIS_URL` database. It is safe to 
 
 ## Current limitations
 
-- The mobile app is not connected to the authentication API.
-- Browser Google OAuth callbacks are not implemented.
+- Device, sensor-reading, and notification APIs are not implemented yet.
+- Native Google sign-in requires an Android/iOS OAuth client registered with the app's package/bundle and redirect scheme; the web build works with the Web client.

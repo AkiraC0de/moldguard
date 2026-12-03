@@ -64,6 +64,7 @@ export function createAuthRouter(dependencies: AuthRouterDependencies = createDe
   const googleLinkRateLimiter = dependencies.googleLinkRateLimiter ?? createGoogleLinkRateLimiter()
   router.post("/google/link", validateBody(googleLinkSchema), authenticate, googleLinkRateLimiter, controller.linkGoogle)
   router.post("/google/unlink", validateBody(googleUnlinkSchema), authenticate, googleLinkRateLimiter, controller.unlinkGoogle)
+  router.get("/me", authenticate, controller.me)
 
   return router
 }

@@ -12,18 +12,17 @@ import { useFonts, Poppins_400Regular, Poppins_500Medium, Poppins_600SemiBold, P
 import { Inter_500Medium } from '@expo-google-fonts/inter';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
+import {
+  signIn, signUpRequest, signUpVerify, resendSignUpCode, signInWithGoogle, signOut,
+  requestPasswordReset, verifyPasswordReset, confirmPasswordReset, restoreSession,
+} from './src/lib/auth';
+import { consumeGoogleRedirect, googleConfigured, startGoogleSignIn } from './src/lib/google';
 
 const NAVY = '#2F4156';
 const BLUE = '#577C8E';
 const PALE = '#CBD9E6';
 const TEAL = '#26A69A';
-const demoAccounts = [
-  { email: 'demo@example.com', password: 'MoldGuardDemo26!', name: 'Hayley', seeded: true },
-  { email: 'new@example.com', password: 'MoldGuardNew26!', name: 'New User', seeded: false },
-  { email: 'tour@example.com', password: 'MoldGuardTour26!', name: 'Tour Tester', seeded: false },
-];
 const INTRO_KEY = 'moldguard.intro.complete';
-const DEMO_CODE = '339976';
 const DEVICE = require('./assets/moldguard/device.png');
 const slides = [
   { title: 'MOLDGUARD', description: 'Monitor. Protect. Prevent.' },
@@ -125,13 +124,17 @@ function MoldGuard() {
   const [slide, setSlide] = useState(0);
   const [name, setName] = useState('');
   const [account, setAccount] = useState(null);
-  const [previewAccounts, setPreviewAccounts] = useState(demoAccounts);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [visible, setVisible] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [resetToken, setResetToken] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
   const [leavingIntro, setLeavingIntro] = useState(false);
   const [termsOpen, setTermsOpen] = useState(false);
   const signup = screen === 'signup';
@@ -140,24 +143,53 @@ function MoldGuard() {
 
   function navigate(next) {
     setError('');
+    setNotice('');
     setVisible(false);
     setScreen(next);
   }
 
   useEffect(() => {
     let active = true;
-    const timer = setTimeout(async () => {
+    (async () => {
+      const redirect = consumeGoogleRedirect();
+      if (redirect?.error) {
+        setError(redirect.error);
+        setScreen('signin');
+        return;
+      }
+      if (redirect?.idToken) {
+        try {
+          const user = await signInWithGoogle(redirect.idToken);
+          if (!active) return;
+          setAccount(user);
+          setScreen('complete');
+        } catch (failure) {
+          if (!active) return;
+          setError(failure.message);
+          setScreen('signin');
+        }
+        return;
+      }
+
+      const restored = await restoreSession();
+      if (!active) return;
+      if (restored?.user) {
+        setAccount(restored.user);
+        setScreen('complete');
+        return;
+      }
       const seen = await AsyncStorage.getItem(INTRO_KEY).catch(() => null);
       if (active) setScreen(seen === 'yes' ? 'signin' : 'intro');
-    }, 900);
-    return () => { active = false; clearTimeout(timer); };
+    })();
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (screen === 'intro' && slide > 0 && !leavingIntro) { setSlide(slide - 1); return true; }
       if (screen === 'verify') { navigate('signup'); return true; }
-      if (['signup', 'verified', 'complete'].includes(screen)) {
+      if (['forgot', 'reset', 'reset-new'].includes(screen)) { setPassword(''); navigate('signin'); return true; }
+      if (['signup', 'verified'].includes(screen)) {
         setPassword(''); navigate('signin'); return true;
       }
       return false;
@@ -167,9 +199,9 @@ function MoldGuard() {
 
   useEffect(() => {
     if (screen !== 'verified') return undefined;
-    const timer = setTimeout(() => navigate('signin'), 2200);
+    const timer = setTimeout(() => setScreen(account ? 'complete' : 'signin'), 2200);
     return () => clearTimeout(timer);
-  }, [screen]);
+  }, [screen, account]);
 
   async function advanceIntro() {
     if (!last) { setSlide(slide + 1); return; }
@@ -179,39 +211,146 @@ function MoldGuard() {
     finally { setLeavingIntro(false); navigate('signin'); }
   }
 
-  function submit() {
+  async function submit() {
+    if (busy) return;
     if (signup && !name.trim()) { setError('Enter your name.'); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError('Enter a valid email address.'); return; }
     if (signup ? password.length < 8 : !password) {
       setError(signup ? 'Use at least 8 characters.' : 'Enter your password.'); return;
     }
     if (signup && !accepted) { setError('Accept the terms to continue.'); return; }
-    const normalized = email.trim().toLowerCase();
-    const match = previewAccounts.find(item => item.email === normalized);
-    if (signup) {
-      if (match) { setError('An account already uses this email.'); return; }
-      setCode('');
-      navigate('verify');
-      return;
+
+    setBusy(true);
+    setError('');
+    try {
+      if (signup) {
+        await signUpRequest({ name: name.trim(), email: email.trim().toLowerCase(), password });
+        setCode('');
+        navigate('verify');
+      } else {
+        const user = await signIn(email.trim().toLowerCase(), password);
+        setAccount(user);
+        setPassword('');
+        navigate('complete');
+      }
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
     }
-    if (!match || match.password !== password) { setError('Email or password is incorrect.'); return; }
-    setAccount({ email: match.email, name: match.name, seeded: match.seeded });
-    setPassword('');
-    navigate('complete');
   }
 
-  function verifySignup() {
-    if (code !== DEMO_CODE) { setError('Enter the six-digit preview code.'); return; }
-    setPreviewAccounts(current => [...current, { email: email.trim().toLowerCase(), password, name: name.trim(), seeded: false }]);
-    setPassword('');
-    navigate('verified');
+  async function verifySignup() {
+    if (busy) return;
+    if (!/^\d{6}$/.test(code)) { setError('Enter the six-digit code from your email.'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      const user = await signUpVerify(email.trim().toLowerCase(), code);
+      setAccount(user);
+      setPassword('');
+      navigate('verified');
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
   }
 
-  if (screen === 'complete') return <MainTabs key={account.email} account={account} onSignOut={() => {
+  async function resendCode() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await resendSignUpCode(email.trim().toLowerCase());
+      setNotice('A new code is on its way. Check your inbox and spam folder.');
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendResetCode() {
+    if (busy) return;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError('Enter a valid email address.'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      await requestPasswordReset(email.trim().toLowerCase());
+      setResetCode('');
+      navigate('reset');
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function checkResetCode() {
+    if (busy) return;
+    if (!/^\d{6}$/.test(resetCode)) { setError('Enter the six-digit code from your email.'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      const token = await verifyPasswordReset(email.trim().toLowerCase(), resetCode);
+      setResetToken(token);
+      setResetPassword('');
+      navigate('reset-new');
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveNewPassword() {
+    if (busy) return;
+    if (resetPassword.length < 8) { setError('Use at least 8 characters.'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      await confirmPasswordReset(resetToken, resetPassword);
+      setResetToken('');
+      setResetCode('');
+      setPassword('');
+      navigate('signin');
+      setNotice('Password updated. Sign in with your new password.');
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function continueWithGoogle() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await startGoogleSignIn();
+      if (result?.error) throw new Error(result.error);
+      if (result?.idToken) {
+        const user = await signInWithGoogle(result.idToken);
+        setAccount(user);
+        navigate('complete');
+      }
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSignOut() {
+    await signOut(account ? await restoreSession() : null);
     setAccount(null);
     setEmail('');
+    setPassword('');
     navigate('signin');
-  }} />;
+  }
+
+  if (screen === 'complete') return <MainTabs key={account.email} account={account} onSignOut={handleSignOut} />;
 
   if (screen === 'splash') return <View style={styles.page}>
     <StatusBar hidden />
@@ -290,16 +429,16 @@ function MoldGuard() {
                 </Pressable>
                 <Action onPress={() => setTermsOpen(true)}>Terms & Conditions</Action>
               </At> : <At x={233} y={474} w={123} style={styles.right}>
-                <Action onPress={() => Alert.alert('Password reset', 'Password reset needs an authentication service.')}>Forgot Password?</Action>
+                <Action onPress={() => { setPassword(''); navigate('forgot'); }}>Forgot Password?</Action>
               </At>}
-              {!!error && <Caption y={signup ? 562 : 492} size={11} color="#A22E36">{error}</Caption>}
-              <Button x={signup ? 34 : 36} y={signup ? 585 : 519} w={322} label={signup ? 'Sign Up' : 'Sign In'} onPress={submit} />
+              {!!(error || notice) && <Caption x={34} w={322} y={signup ? 560 : 490} size={11} color={error ? '#A22E36' : TEAL}>{error || notice}</Caption>}
+              <Button x={signup ? 34 : 36} y={signup ? 585 : 519} w={322} label={busy ? 'Please wait…' : (signup ? 'Sign Up' : 'Sign In')} disabled={busy} onPress={submit} />
               <At x={74} y={signup ? 666 : 596} w={247} h={19} style={styles.divider}>
                 <View style={styles.dividerLine} /><Copy size={10}>or sign in with</Copy><View style={styles.dividerLine} />
               </At>
               <At x={signup ? 175 : 170} y={signup ? 700 : 641} w={50} h={50}>
                 <Pressable style={styles.google} accessibilityRole="button" accessibilityLabel="Sign in with Google"
-                  onPress={() => Alert.alert('Google sign-in', 'Google sign-in needs an authentication service.')}>
+                  disabled={busy} onPress={continueWithGoogle}>
                   <GoogleMark />
                 </Pressable>
               </At>
@@ -325,11 +464,54 @@ function MoldGuard() {
                   caretHidden selectionColor="transparent" />
               </At>
               <Caption y={321} size={12} color={PALE}>Didn’t receive code?</Caption>
-              <At y={340} style={styles.inline}><Action bold onPress={() => Alert.alert('Preview code', `Use ${DEMO_CODE} to verify.`)}>Resend Code</Action></At>
-              {!!error && <Caption y={360} size={11} color="#A22E36">{error}</Caption>}
-              <Button x={33} y={383} w={322} label="Verify"
-                onPress={verifySignup} />
+              <At y={340} style={styles.inline}><Action bold onPress={resendCode}>Resend Code</Action></At>
+              {!!(error || notice) && <Caption x={33} w={322} y={360} size={11} color={error ? '#A22E36' : TEAL}>{error || notice}</Caption>}
+              <Button x={33} y={383} w={322} label={busy ? 'Please wait…' : 'Verify'} disabled={busy} onPress={verifySignup} />
               <At y={435} style={styles.inline}><Action onPress={() => navigate('signup')}>Edit email</Action></At>
+            </>}
+
+            {screen === 'forgot' && <>
+              <At x={27} y={67} w={36} h={38}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in" hitSlop={6}
+                  onPress={() => { setPassword(''); navigate('signin'); }}>
+                  <Copy size={25}>‹</Copy>
+                </Pressable>
+              </At>
+              <Caption y={158} size={24} face="Poppins_700Bold" header>Forgot Password</Caption>
+              <Caption x={43} w={304} y={196} size={12} color={PALE}>Enter your account email and we’ll send a six-digit reset code.</Caption>
+              <Field y={262} label="Email" value={email} onChangeText={setEmail}
+                autoComplete="email" autoCapitalize="none" keyboardType="email-address" />
+              {!!error && <Caption x={34} w={322} y={330} size={11} color="#A22E36">{error}</Caption>}
+              <Button x={34} y={356} w={322} label={busy ? 'Please wait…' : 'Send Reset Code'} disabled={busy} onPress={sendResetCode} />
+              <At y={420} style={styles.inline}><Action onPress={() => { setPassword(''); navigate('signin'); }}>Back to sign in</Action></At>
+            </>}
+
+            {screen === 'reset' && <>
+              <Caption y={158} size={24} face="Poppins_700Bold" header>Reset Code</Caption>
+              <Caption y={193} size={12} color={PALE}>Enter the code we sent to</Caption>
+              <Caption y={211} size={12} color={TEAL}>{email.trim()}</Caption>
+              <At x={43} y={263} w={305} h={45} style={styles.otp}>
+                {Array.from({ length: 6 }, (_, index) => <View key={index} style={styles.otpBox}>
+                  <Copy color="#212121" size={24} face="Poppins_700Bold">{resetCode[index] ?? ''}</Copy>
+                </View>)}
+                <TextInput accessibilityLabel="Six-digit password reset code" style={styles.otpInput}
+                  value={resetCode} onChangeText={value => { setResetCode(value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
+                  keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code"
+                  caretHidden selectionColor="transparent" />
+              </At>
+              {!!error && <Caption x={33} w={322} y={330} size={11} color="#A22E36">{error}</Caption>}
+              <Button x={33} y={356} w={322} label={busy ? 'Please wait…' : 'Continue'} disabled={busy} onPress={checkResetCode} />
+              <At y={418} style={styles.inline}><Action onPress={() => navigate('forgot')}>Use a different email</Action></At>
+            </>}
+
+            {screen === 'reset-new' && <>
+              <Caption y={196} size={24} face="Poppins_700Bold" header>New Password</Caption>
+              <Caption x={43} w={304} y={234} size={12} color={PALE}>Choose a new password for {email.trim()}.</Caption>
+              <Field y={300} label="New Password" value={resetPassword} onChangeText={setResetPassword}
+                autoComplete="new-password" autoCapitalize="none"
+                visible={visible} toggle={() => setVisible(!visible)} />
+              {!!error && <Caption x={34} w={322} y={372} size={11} color="#A22E36">{error}</Caption>}
+              <Button x={34} y={398} w={322} label={busy ? 'Please wait…' : 'Save Password'} disabled={busy} onPress={saveNewPassword} />
             </>}
 
             {screen === 'verified' && <>
