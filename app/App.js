@@ -1,9 +1,9 @@
 import MainTabs from './src/navigation/MainTabs';
 import LegalDocument from './src/screens/legalDocument';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, Alert, Animated, BackHandler, Image, KeyboardAvoidingView, Modal,
-  Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
+  PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
   useWindowDimensions,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -82,7 +82,7 @@ function Field({ y, label, visible, toggle, ...input }) {
     <View style={styles.inputBox}>
       <TextInput {...input} accessibilityLabel={label} style={styles.input} autoCorrect={false}
         selectionColor={TEAL} secureTextEntry={toggle ? !visible : undefined} />
-      {toggle && <Pressable accessibilityRole="button" accessibilityLabel={visible ? 'Hide password' : 'Show password'}
+      {toggle && <Pressable hitSlop={8} accessibilityRole="button" accessibilityLabel={visible ? 'Hide password' : 'Show password'}
         onPress={toggle} style={styles.eye}><PasswordIcon visible={visible} /></Pressable>}
     </View>
   </At>;
@@ -210,6 +210,42 @@ function MoldGuard() {
     catch { Alert.alert('Preferences unavailable', 'The introduction may appear again next time.'); }
     finally { setLeavingIntro(false); navigate('signin'); }
   }
+
+  const introSwipe = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, gesture) =>
+      Math.abs(gesture.dx) > 14 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5,
+    onPanResponderRelease: (_, gesture) => {
+      if (gesture.dx <= -50) advanceIntro();
+      else if (gesture.dx >= 50 && slide > 0 && !leavingIntro) setSlide(slide - 1);
+    },
+  }), [slide, leavingIntro]);
+
+  // ponytail: RN Web's responder system ignores mouse drags here; native uses PanResponder.
+  const introRef = useRef(null);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || screen !== 'intro') return undefined;
+    const node = introRef.current;
+    if (!node) return undefined;
+    let startX = null;
+    let startY = null;
+    const onDown = event => { startX = event.clientX; startY = event.clientY; };
+    const onUp = event => {
+      if (startX === null) { return; }
+      const dx = event.clientX - startX;
+      const dy = event.clientY - startY;
+      startX = null;
+      startY = null;
+      if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+      if (dx < 0) advanceIntro();
+      else if (slide > 0 && !leavingIntro) setSlide(slide - 1);
+    };
+    node.addEventListener('pointerdown', onDown);
+    node.addEventListener('pointerup', onUp);
+    return () => {
+      node.removeEventListener('pointerdown', onDown);
+      node.removeEventListener('pointerup', onUp);
+    };
+  }, [screen, slide, leavingIntro]);
 
   async function submit() {
     if (busy) return;
@@ -370,10 +406,10 @@ function MoldGuard() {
     <StatusBar hidden={false} barStyle="dark-content" />
     <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView key={screen} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.viewport}
-        showsVerticalScrollIndicator={false} bounces={false}>
+        scrollEnabled={screen !== 'intro'} showsVerticalScrollIndicator={false} bounces={false}>
         <View style={{ width: 390 * scale, height: 844 * scale }}>
           <View style={{ width: 390, height: 844, transformOrigin: 'top left', transform: [{ scale }] }}>
-            {screen === 'intro' && <>
+            {screen === 'intro' && <View ref={introRef} style={StyleSheet.absoluteFill} {...introSwipe.panHandlers}>
               {page.photo ? <>
                 <At x={63} y={page.tall ? 59 : 157} w={265} h={page.tall ? 364 : 265}>
                   <Image source={page.photo} style={styles.photo} resizeMode="cover" />
@@ -391,14 +427,15 @@ function MoldGuard() {
                 <Caption y={414} size={13} color={PALE} face="Poppins_400Regular">{page.description}</Caption>
               </>}
               <At y={739} h={8} style={styles.dots}>
-                {slides.map((item, index) => <View key={item.title}
+                {slides.map((item, index) => <Pressable key={item.title} onPress={() => setSlide(index)}
+                  hitSlop={10} accessibilityRole="button" accessibilityLabel={'Slide ' + (index + 1)}
                   style={[styles.dot, { backgroundColor: index === slide ? PALE : '#E0EAF1' }]} />)}
               </At>
               {slide > 0 && !last && <Button x={33} y={768} w={154} h={33} label="Previous" intro secondary onPress={() => setSlide(slide - 1)} />}
               <Button x={slide === 0 || last ? 35 : 210} y={768}
                 w={slide === 0 || last ? 328 : 154} h={slide === 0 || last ? 39 : 33}
                 intro label={last ? 'Sign In' : 'Next'} onPress={advanceIntro} disabled={leavingIntro} />
-            </>}
+            </View>}
 
             {(screen === 'signin' || signup) && <>
               {signup && <At x={27} y={67} w={36} h={38}>

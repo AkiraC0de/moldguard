@@ -136,6 +136,7 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
 
   function selectTab(next) {
     setTab(next);
+    if (showTour) setTourSeen(true);
     if (next === 'Home' || next === 'Devices') setFilter('Favorites');
   }
 
@@ -237,7 +238,7 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
   return <LinearGradient colors={background} locations={tab === 'Analytics' ? [0, 0.67] : undefined} style={sharedStyles.screen}>
     <StatusBar barStyle="dark-content" />
     <View ref={dashboardRef} collapsable={false} style={sharedStyles.screen} onLayout={measureAddButton}>
-      <SafeAreaView style={sharedStyles.screen} edges={['top', 'left', 'right']} accessibilityElementsHidden={showTour && !!tourAnchor} importantForAccessibility={showTour && tourAnchor ? 'no-hide-descendants' : 'auto'}>
+      <SafeAreaView style={sharedStyles.screen} edges={['top', 'left', 'right']}>
       {editing && <View style={styles.editHeader}>
         <Pressable style={styles.editButton} accessibilityRole="button" accessibilityLabel="Exit device editing" onPress={finishEditing}>
           <Label size={24}>×</Label>
@@ -253,9 +254,9 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
         {!editing && tab !== 'Devices' && tab !== 'Analytics' && <View style={styles.header}>
             <ProfileAvatar name={profile.name} source={avatar} size={30} style={styles.avatar} />
             <Label size={15} weight={700} style={styles.greeting}>Hi, {profile.name}!</Label>
-          <Pressable ref={addButtonRef} onLayout={measureAddButton} style={styles.action} accessibilityRole="button" accessibilityLabel="Add a device"
+          <Pressable ref={addButtonRef} onLayout={measureAddButton} style={styles.action} hitSlop={8} accessibilityRole="button" accessibilityLabel="Add a device"
             onPress={openPairing}><Icon name="Plus" size={20} /></Pressable>
-          <Pressable style={styles.action} accessibilityRole="button" accessibilityLabel="Notifications"
+          <Pressable style={styles.action} hitSlop={8} accessibilityRole="button" accessibilityLabel="Notifications"
             onPress={openNotifications}><Icon name="Bell" size={19} /></Pressable>
         </View>}
 

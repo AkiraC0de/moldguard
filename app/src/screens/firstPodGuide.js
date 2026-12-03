@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Svg, { Path } from 'react-native-svg';
-import { Image, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, Modal, PanResponder, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Icon, Label } from '../components/dashboard/ui';
 import { StatusBar, useThemeStyles } from '../components/dashboard/theme';
@@ -18,7 +18,8 @@ export function FirstPodTour({ anchor, onAdd, onSkip }) {
   const { x, y } = anchor;
   const radius = 15;
   const cutout = 'M ' + (x - radius) + ' ' + y + ' a 15 15 0 1 0 30 0 a 15 15 0 1 0 -30 0 Z';
-  return <View style={baseStyles.backdrop} onLayout={({ nativeEvent }) => setSize(nativeEvent.layout)}>
+  const cardTop = size ? Math.max(12, Math.min(y + radius + 26, size.height - 210)) : y + radius + 26;
+  return <View style={baseStyles.backdrop} pointerEvents="box-none" onLayout={({ nativeEvent }) => setSize(nativeEvent.layout)}>
     {size && <Svg width={size.width} height={size.height} style={StyleSheet.absoluteFill} pointerEvents="none">
       <Path fill="rgba(18, 37, 55, 0.56)" fillRule="evenodd"
         d={'M 0 0 H ' + size.width + ' V ' + size.height + ' H 0 Z ' + cutout} />
@@ -26,10 +27,10 @@ export function FirstPodTour({ anchor, onAdd, onSkip }) {
     <Pressable style={[baseStyles.target, { left: x - radius, top: y - radius }]}
       accessibilityRole="button" accessibilityLabel="Add your first pod" onPress={onAdd} />
     <View pointerEvents="none" style={[baseStyles.stem, { left: x - 12, top: y + radius }]} />
-    <View style={[baseStyles.tourCard, { top: y + radius + 26 }]}>
+    <View style={[baseStyles.tourCard, { top: cardTop }]}>
       <Label size={18} weight={700} color="#FFFFFF" accessibilityRole="header">Add your first pod</Label>
       <Label size={12} color="#D2E1EC">Tap the + button to start setting up your MoldGuard Pod.</Label>
-      <Pressable style={baseStyles.skip} accessibilityRole="button" onPress={onSkip}>
+      <Pressable style={baseStyles.skip} hitSlop={12} accessibilityRole="button" onPress={onSkip}>
         <Label size={12} color="#D2E1EC">Skip tour</Label>
       </Pressable>
     </View>
@@ -42,10 +43,18 @@ export default function FirstPodGuide({ onClose }) {
   const [title, description, image] = pages[index];
   const last = index === pages.length - 1;
   const previous = () => index === 0 ? onClose() : setIndex(index - 1);
+  const swipe = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, gesture) =>
+      Math.abs(gesture.dx) > 14 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5,
+    onPanResponderRelease: (_, gesture) => {
+      if (gesture.dx <= -50 && !last) setIndex(index + 1);
+      else if (gesture.dx >= 50) previous();
+    },
+  }), [index, last]);
   return <Modal visible animationType="fade" onRequestClose={previous}>
     <SafeAreaView style={styles.page}>
       <StatusBar barStyle="dark-content" />
-      <View style={styles.guideFrame}>
+      <View style={styles.guideFrame} {...swipe.panHandlers}>
         <Pressable style={styles.back} accessibilityRole="button" accessibilityLabel={index ? 'Previous page' : 'Close guide'} onPress={previous}>
           <Icon name="Back" size={20} color="#557C90" />
         </Pressable>
