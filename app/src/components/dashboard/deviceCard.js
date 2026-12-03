@@ -28,7 +28,7 @@ export default function DeviceCard({ device, onToggle, compact, onDetails, onMan
   const mode = device.on ? device.mode : 'Off';
   const modeColor = !device.on ? muted : device.mode === 'Standby' ? '#008C7E' : '#245DDE';
   const powerLabel = `${device.name} power`;
-  const cardLabel = editing ? device.name : !compact && !device.on ? `${device.name}, offline` : `Open ${device.name} details`;
+  const cardLabel = editing ? device.name : `Open ${device.name} details${device.on ? '' : ', off'}`;
   const cardActions = {
     onPress: onDetails,
     onLongPress: () => { if (!editing) onManage(); },

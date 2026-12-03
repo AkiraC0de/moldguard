@@ -40,7 +40,7 @@ function Link({ title, onPress }) {
 
 function Option({ icon, title, description, selected, onPress }) {
   const styles = useThemeStyles(baseStyles);
-  return <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }} onPress={onPress}
+  return <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }} aria-checked={selected} onPress={onPress}
     style={[styles.option, selected && styles.selected]}>
     <Icon name={icon} size={20} />
     <View style={styles.fill}>

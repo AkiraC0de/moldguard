@@ -133,7 +133,7 @@ export function AnalyticsPeriod({ period, onPeriod, day, onDay, week, onWeek, mo
   return <View style={styles.period}>
     <View style={styles.periodOptions}>
       {(dailyOnly ? ['24 Hours'] : Object.keys(periods)).map(item => <Pressable key={item}
-        accessibilityRole="tab" accessibilityState={{ selected: item === period }}
+        accessibilityRole="tab" accessibilityState={{ selected: item === period }} aria-selected={item === period}
         onPress={() => onPeriod(item)}
         style={[styles.pill, item === period && styles.active]}>
         <Label size={10} weight={700} color={item === period ? '#FFF' : muted}>{item}</Label>
@@ -271,7 +271,7 @@ export function PodReport({ device, period, renderGrade, ...dates }) {
   const displayedRuntime = data ? (data.auto + data.manual).toFixed(1) : '';
   return <View style={styles.content}>
     <View style={styles.tabs}>{reportTabs.map(item => <Pressable key={item} accessibilityRole="tab"
-      accessibilityState={{ selected: tab === item }} onPress={() => setTab(item)} style={[styles.tab, tab === item && styles.active]}>
+      accessibilityState={{ selected: tab === item }} aria-selected={tab === item} onPress={() => setTab(item)} style={[styles.tab, tab === item && styles.active]}>
       <Label size={9} weight={700} style={styles.tabText} color={tab === item ? '#FFF' : undefined}>{item}</Label>
     </Pressable>)}</View>
     {!data ? <View style={styles.card}><Label weight={700}>{tab}</Label><Label size={11} color={muted}>No readings yet for this {noun}.</Label></View>
