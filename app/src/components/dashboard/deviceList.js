@@ -74,8 +74,7 @@ export default function DeviceList({ visible, compact = false, bluetoothMode = f
 
   return <>
     <View style={styles.filters}>
-      {!bluetoothMode && filters.map(item => <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected: filter === item }} hitSlop={{ top: 14, bottom: 14 }}
-        hitSlop={5} onPress={() => setFilter(item)}>
+      {!bluetoothMode && filters.map(item => <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected: filter === item }} hitSlop={{ top: 14, bottom: 14 }} onPress={() => setFilter(item)}>
         <Label size={filter === item ? 14 : 12} weight={600} color={filter === item ? ink : muted}>{item}</Label>
       </Pressable>)}
     </View>

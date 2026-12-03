@@ -136,6 +136,10 @@ export default function SensorDetails({ device, onClose, onToggle, onDeviceChang
           <SensorMetric title="AMBIENT TEMP" value={readingsPending ? '—' : `${reading.temperature}°C`} source="SHT41 sensor" icon="Temperature" />
         </View>
         <SensorMetric title="SURFACE DEW POINT" value={readingsPending ? '—' : `${reading.dewPoint}°C`} source="Magnus–Tetens formula" icon="Bolt" />
+        <View style={styles.sensorPair}>
+          <SensorMetric title="TANK LEVEL" value={readingsPending ? '—' : `${device.water ?? '—'}%`} source={device.tankFull ? 'Tank full' : 'VL53L0X sensor'} icon="Drop" />
+          <SensorMetric title="DEVICE FAULT" value={device.faultCode != null ? `Code ${device.faultCode}` : 'None'} source="Device state" icon="Risk" />
+        </View>
         <View style={styles.sensorControls}>
           <View style={styles.sensorControlRow}>
             <Icon name="Bolt" size={18} />

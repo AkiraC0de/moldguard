@@ -26,7 +26,12 @@ function buildEntries(devices, preferences) {
         title: 'Mold risk is high', time: 'Just now',
         description: `Risk index ${device.riskPercent ?? '—'} in ${device.room}. Dehumidification is recommended.` });
     }
-    if (device.on && device.tankFull !== true && device.faultCode == null && device.risk !== 'High') {
+    if (device.risk === 'Medium' && !device.tankFull && device.faultCode == null && preferences?.mold !== false) {
+      out.push({ id: `mold-mid-${device.id}`, deviceId: device.id, section: 'Today', icon: 'Risk', color: '#995700',
+        title: 'Mold risk is moderate', time: 'Just now',
+        description: `Risk index ${device.riskPercent ?? '—'} in ${device.room}. Keep an eye on humidity.` });
+    }
+    if (device.on && device.tankFull !== true && device.faultCode == null && device.risk === 'Low') {
       const temperature = device.temperature != null ? `${Number(device.temperature).toFixed(1)}°C · ` : '';
       out.push({ id: `ok-${device.id}`, deviceId: device.id, section: 'Today', icon: 'CheckCircle', color: '#2D9360',
         title: 'Readings within range', time: 'Just now',
@@ -72,7 +77,7 @@ export default function Notifications({ devices, onViewDevice, onClose, preferen
   const deviceMap = new Map(devices.map(device => [device.id, device]));
   const entries = buildEntries(devices, preferences);
   const available = entries.filter(entry => deviceMap.has(entry.deviceId));
-  const attentionCount = available.filter(entry => entry.section === 'Needs attention').length;
+  const attentionCount = new Set(available.filter(entry => entry.section === 'Needs attention').map(entry => entry.deviceId)).size;
   const sections = filter === 'Needs attention' ? ['Needs attention'] :
     filter === 'Updates' ? ['Today', 'Yesterday'] : ['Needs attention', 'Today', 'Yesterday'];
   return <LinearGradient colors={['#C4D7E4', '#FFFFFF']} locations={[0, 0.69]} style={sharedStyles.screen}>

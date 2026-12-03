@@ -6,13 +6,13 @@ import { Icon, Label, ink, muted } from '../components/dashboard/ui';
 import { sharedStyles } from '../components/dashboard/sharedStyles';
 import SwipeableSheet from '../components/dashboard/swipeableSheet';
 import DeviceList from '../components/dashboard/deviceList';
-import WeatherForecast, { demoWeather } from './weatherForecast';
+import WeatherForecast, { demoWeather, todayLabel } from './weatherForecast';
 
 function Weather({ onPress }) {
   const styles = useThemeStyles(baseStyles);
   return <Pressable accessibilityRole="button" accessibilityLabel="Open weather forecast" onPress={onPress}>
     <LinearGradient surface colors={['#EDF3F7', '#DCE7EE']} style={styles.weather}>
-      <Label size={12} style={styles.weatherDate}>{demoWeather.date}</Label>
+      <Label size={12} style={styles.weatherDate}>{todayLabel()}</Label>
       <View style={styles.weatherMain}>
         <View>
           <View style={styles.temperature}>

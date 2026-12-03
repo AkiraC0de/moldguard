@@ -60,7 +60,7 @@ export function toDevicePatch(reading) {
   if (reading.moldRiskLevel) patch.risk = RISK_LABELS[reading.moldRiskLevel] ?? 'Low';
   if (reading.tankFull !== null) patch.tankFull = reading.tankFull;
   if (reading.tankPresent !== null) patch.tankPresent = reading.tankPresent;
-  if (reading.faultCode !== null) patch.faultCode = reading.faultCode;
+  patch.faultCode = reading.faultCode;
   if (reading.relay) patch.relay = reading.relay;
   if (reading.led) patch.led = reading.led;
   if (reading.buzzer !== null) patch.buzzer = reading.buzzer;

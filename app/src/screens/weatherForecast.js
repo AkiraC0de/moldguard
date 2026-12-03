@@ -8,6 +8,10 @@ import { useTheme } from '../components/dashboard/theme';
 // "Cumulus cloud -2025.jpg" by Ani Vincent, Wikimedia Commons (CC0).
 const skyPhoto = require('../../assets/moldguard/weather-sky.jpg');
 
+export function todayLabel(date = new Date()) {
+  return date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+}
+
 export const demoWeather = {
   date: 'Thursday, September 17, 2026',
   temperature: 28,

@@ -250,7 +250,8 @@ function MoldGuard() {
     };
   }, [screen, slide, leavingIntro]);
 
-  function clearError() {
+  function clearError(field) {
+    if (field && errorField && field !== errorField) return;
     if (error) setError('');
     if (errorField) setErrorField(null);
   }
@@ -320,9 +321,10 @@ function MoldGuard() {
 
   async function sendResetCode() {
     if (busy) return;
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError('Enter a valid email address.'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError('Enter a valid email address.'); setErrorField('email'); return; }
     setBusy(true);
     setError('');
+    setErrorField(null);
     try {
       await requestPasswordReset(email.trim().toLowerCase());
       setResetCode('');
@@ -336,9 +338,10 @@ function MoldGuard() {
 
   async function checkResetCode() {
     if (busy) return;
-    if (!/^\d{6}$/.test(resetCode)) { setError('Enter the six-digit code from your email.'); return; }
+    if (!/^\d{6}$/.test(resetCode)) { setError('Enter the six-digit code from your email.'); setErrorField('code'); return; }
     setBusy(true);
     setError('');
+    setErrorField(null);
     try {
       const token = await verifyPasswordReset(email.trim().toLowerCase(), resetCode);
       setResetToken(token);
@@ -353,9 +356,10 @@ function MoldGuard() {
 
   async function saveNewPassword() {
     if (busy) return;
-    if (resetPassword.length < 8) { setError('Use at least 8 characters.'); return; }
+    if (resetPassword.length < 8) { setError('Use at least 8 characters.'); setErrorField('password'); return; }
     setBusy(true);
     setError('');
+    setErrorField(null);
     try {
       await confirmPasswordReset(resetToken, resetPassword);
       setResetToken('');
@@ -462,20 +466,20 @@ function MoldGuard() {
               <Caption x={75} w={244} y={signup ? 280 : 286} size={12} color={MUTED}>
                 {signup ? 'Fill your information below or register with your social account.' : 'Hi! Welcome Back, you’ve been missed.'}
               </Caption>
-              {signup && <Field y={331} label="Name" value={name} onChangeText={value => { setName(value); clearError(); }}
+              {signup && <Field y={331} label="Name" value={name} onChangeText={value => { setName(value); clearError('name'); }}
                 autoComplete="name" invalid={errorField === 'name'} returnKeyType="next" autoFocus />}
-              <Field y={signup ? 398 : 336} label="Email" value={email} onChangeText={value => { setEmail(value); clearError(); }}
+              <Field y={signup ? 398 : 336} label="Email" value={email} onChangeText={value => { setEmail(value); clearError('email'); }}
                 autoComplete="email" autoCapitalize="none" keyboardType="email-address" invalid={errorField === 'email'}
                 returnKeyType="next" autoFocus={!signup} />
-              <Field y={signup ? 470 : 412} label="Password" value={password} onChangeText={value => { setPassword(value); clearError(); }}
+              <Field y={signup ? 470 : 412} label="Password" value={password} onChangeText={value => { setPassword(value); clearError('password'); }}
                 autoComplete={signup ? 'new-password' : 'current-password'} autoCapitalize="none" invalid={errorField === 'password'}
                 returnKeyType="go" onSubmitEditing={submit}
                 visible={visible} toggle={() => setVisible(!visible)} />
               {signup ? <At x={34} y={535} w={322} h={24} style={styles.terms}>
                 <Pressable accessibilityRole="checkbox" accessibilityLabel="Agree to Terms and Conditions"
                   accessibilityState={{ checked: accepted }} onPress={() => setAccepted(!accepted)}
-                  style={styles.terms} hitSlop={5}>
-                  <View style={styles.checkbox}><Copy color="#FFF" size={13}>{accepted ? '✓' : ''}</Copy></View>
+                  style={styles.terms} hitSlop={8}>
+                  <View style={[styles.checkbox, accepted && { backgroundColor: NAVY }]}><Copy color="#FFF" size={13}>{accepted ? '✓' : ''}</Copy></View>
                   <Copy color={NAVY} size={12} face="Inter_500Medium">Agree with</Copy>
                 </Pressable>
                 <Action onPress={() => setTermsOpen(true)}>Terms & Conditions</Action>
@@ -510,7 +514,7 @@ function MoldGuard() {
                   <Copy color="#212121" size={24} face="Poppins_700Bold">{code[index] ?? ''}</Copy>
                 </View>)}
                 <TextInput accessibilityLabel="Six-digit verification code" style={styles.otpInput}
-                  value={code} onChangeText={value => { setCode(value.replace(/\D/g, '').slice(0, 6)); clearError(); }}
+                  value={code} onChangeText={value => { setCode(value.replace(/\D/g, '').slice(0, 6)); clearError('code'); }}
                   onSubmitEditing={verifySignup} returnKeyType="go"
                   keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code"
                   caretHidden selectionColor="transparent" />
@@ -532,7 +536,7 @@ function MoldGuard() {
               </At>
               <Caption y={158} size={24} face="Poppins_700Bold" header>Forgot Password</Caption>
               <Caption x={43} w={304} y={196} size={12} color={MUTED}>Enter your account email and we’ll send a six-digit reset code.</Caption>
-              <Field y={262} label="Email" value={email} onChangeText={value => { setEmail(value); clearError(); }}
+              <Field y={262} label="Email" value={email} onChangeText={value => { setEmail(value); clearError('email'); }}
                 autoComplete="email" autoCapitalize="none" keyboardType="email-address" invalid={errorField === 'email'}
                 returnKeyType="send" onSubmitEditing={sendResetCode} autoFocus />
               {!!error && <Caption x={34} w={322} y={330} size={11} color="#A22E36">{error}</Caption>}
@@ -561,7 +565,7 @@ function MoldGuard() {
             {screen === 'reset-new' && <>
               <Caption y={196} size={24} face="Poppins_700Bold" header>New Password</Caption>
               <Caption x={43} w={304} y={234} size={12} color={MUTED}>Choose a new password for {email.trim()}.</Caption>
-              <Field y={300} label="New Password" value={resetPassword} onChangeText={value => { setResetPassword(value); clearError(); }}
+              <Field y={300} label="New Password" value={resetPassword} onChangeText={value => { setResetPassword(value); clearError('password'); }}
                 autoComplete="new-password" autoCapitalize="none" invalid={errorField === 'password'}
                 returnKeyType="go" onSubmitEditing={saveNewPassword} autoFocus
                 visible={visible} toggle={() => setVisible(!visible)} />
@@ -606,7 +610,7 @@ const styles = StyleSheet.create({
   eye: { width: 44, height: 36, alignItems: 'center', justifyContent: 'center' },
   right: { alignItems: 'flex-end' },
   terms: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  checkbox: { width: 20, height: 20, borderRadius: 10, backgroundColor: NAVY, alignItems: 'center', justifyContent: 'center' },
+  checkbox: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: NAVY, alignItems: 'center', justifyContent: 'center' },
   divider: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   dividerLine: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: '#8294A7' },
   google: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 25, backgroundColor: '#FFF',
