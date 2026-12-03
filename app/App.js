@@ -21,6 +21,7 @@ import { consumeGoogleRedirect, googleConfigured, startGoogleSignIn } from './sr
 const NAVY = '#2F4156';
 const BLUE = '#577C8E';
 const PALE = '#CBD9E6';
+const MUTED = '#5E7A90';
 const TEAL = '#26A69A';
 const INTRO_KEY = 'moldguard.intro.complete';
 const DEVICE = require('./assets/moldguard/device.png');
@@ -418,13 +419,13 @@ function MoldGuard() {
                   <Copy size={105}>{page.icon}</Copy>
                 </At>
                 <Caption y={509} size={20} face="Poppins_700Bold" header>{page.title}</Caption>
-                <Caption x={77} w={236} y={539} size={13} color={PALE}>{page.description}</Caption>
+                <Caption x={77} w={236} y={539} size={13} color={MUTED}>{page.description}</Caption>
               </> : <>
                 <At x={113} y={222} w={164} h={164}>
                   <Image source={DEVICE} style={styles.photo} resizeMode="contain" />
                 </At>
                 <Caption y={378} size={32} face="Poppins_700Bold" header>{page.title}</Caption>
-                <Caption y={414} size={13} color={PALE} face="Poppins_400Regular">{page.description}</Caption>
+                <Caption y={414} size={13} color={MUTED} face="Poppins_400Regular">{page.description}</Caption>
               </>}
               <At y={739} h={8} style={styles.dots}>
                 {slides.map((item, index) => <Pressable key={item.title} onPress={() => setSlide(index)}
@@ -448,7 +449,7 @@ function MoldGuard() {
                 <Image source={DEVICE} style={styles.photo} resizeMode="contain" />
               </At>
               <Caption y={signup ? 244 : 250} size={24} face="Poppins_700Bold" header>{signup ? 'Create Account' : 'Sign In'}</Caption>
-              <Caption x={75} w={244} y={signup ? 280 : 286} size={12} color={PALE}>
+              <Caption x={75} w={244} y={signup ? 280 : 286} size={12} color={MUTED}>
                 {signup ? 'Fill your information below or register with your social account.' : 'Hi! Welcome Back, you’ve been missed.'}
               </Caption>
               {signup && <Field y={331} label="Name" value={name} onChangeText={setName} autoComplete="name" />}
@@ -489,7 +490,7 @@ function MoldGuard() {
 
             {screen === 'verify' && <>
               <Caption y={158} size={24} face="Poppins_700Bold" header>Verify Code</Caption>
-              <Caption y={193} size={12} color={PALE}>Please enter the code we just sent to email</Caption>
+              <Caption y={193} size={12} color={MUTED}>Please enter the code we just sent to email</Caption>
               <Caption y={211} size={12} color={TEAL}>{email.trim()}</Caption>
               <At x={43} y={263} w={305} h={45} style={styles.otp}>
                 {Array.from({ length: 6 }, (_, index) => <View key={index} style={styles.otpBox}>
@@ -500,7 +501,7 @@ function MoldGuard() {
                   keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code"
                   caretHidden selectionColor="transparent" />
               </At>
-              <Caption y={321} size={12} color={PALE}>Didn’t receive code?</Caption>
+              <Caption y={321} size={12} color={MUTED}>Didn’t receive code?</Caption>
               <At y={340} style={styles.inline}><Action bold onPress={resendCode}>Resend Code</Action></At>
               {!!(error || notice) && <Caption x={33} w={322} y={360} size={11} color={error ? '#A22E36' : TEAL}>{error || notice}</Caption>}
               <Button x={33} y={383} w={322} label={busy ? 'Please wait…' : 'Verify'} disabled={busy} onPress={verifySignup} />
@@ -516,7 +517,7 @@ function MoldGuard() {
                 </Pressable>
               </At>
               <Caption y={158} size={24} face="Poppins_700Bold" header>Forgot Password</Caption>
-              <Caption x={43} w={304} y={196} size={12} color={PALE}>Enter your account email and we’ll send a six-digit reset code.</Caption>
+              <Caption x={43} w={304} y={196} size={12} color={MUTED}>Enter your account email and we’ll send a six-digit reset code.</Caption>
               <Field y={262} label="Email" value={email} onChangeText={setEmail}
                 autoComplete="email" autoCapitalize="none" keyboardType="email-address" />
               {!!error && <Caption x={34} w={322} y={330} size={11} color="#A22E36">{error}</Caption>}
@@ -526,7 +527,7 @@ function MoldGuard() {
 
             {screen === 'reset' && <>
               <Caption y={158} size={24} face="Poppins_700Bold" header>Reset Code</Caption>
-              <Caption y={193} size={12} color={PALE}>Enter the code we sent to</Caption>
+              <Caption y={193} size={12} color={MUTED}>Enter the code we sent to</Caption>
               <Caption y={211} size={12} color={TEAL}>{email.trim()}</Caption>
               <At x={43} y={263} w={305} h={45} style={styles.otp}>
                 {Array.from({ length: 6 }, (_, index) => <View key={index} style={styles.otpBox}>
@@ -544,7 +545,7 @@ function MoldGuard() {
 
             {screen === 'reset-new' && <>
               <Caption y={196} size={24} face="Poppins_700Bold" header>New Password</Caption>
-              <Caption x={43} w={304} y={234} size={12} color={PALE}>Choose a new password for {email.trim()}.</Caption>
+              <Caption x={43} w={304} y={234} size={12} color={MUTED}>Choose a new password for {email.trim()}.</Caption>
               <Field y={300} label="New Password" value={resetPassword} onChangeText={setResetPassword}
                 autoComplete="new-password" autoCapitalize="none"
                 visible={visible} toggle={() => setVisible(!visible)} />

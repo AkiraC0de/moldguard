@@ -50,8 +50,7 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
   const [month, onMonth] = useState(sampleMonth);
   const [filter, setFilter] = useState('Favorites');
   const [devices, setDevices] = useState(() =>
-    (saved?.devices ?? (account.seeded ? initialDevices : [])).map(device =>
-      device.room === 'Bedroom' ? device : { ...device, room: 'Bedroom' }));
+    (saved?.devices ?? (account.seeded ? initialDevices : [])));
   const analyticsControls = { period, onPeriod, day, onDay, week, onWeek, month, onMonth, dailyOnly: !account.seeded, today,
     hasNewPods: devices.some(device => device.readingsReadyAt) };
   const [, refreshReadings] = useState(0);

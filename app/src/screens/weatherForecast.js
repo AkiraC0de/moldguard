@@ -9,7 +9,7 @@ import { useTheme } from '../components/dashboard/theme';
 const skyPhoto = require('../../assets/moldguard/weather-sky.jpg');
 
 export const demoWeather = {
-  date: 'Thursday 17, September 2026',
+  date: 'Thursday, September 17, 2026',
   temperature: 28,
   high: 32,
   low: 23,

@@ -16,7 +16,7 @@ function Metric({ title, value, color, icon, small }) {
       {value != null && <Label size={small ? 14 : 10} color={color} weight={700}>{value}</Label>}
     </View>
     {icon === 'connection' ? <View style={[styles.dot, { backgroundColor: color }]} /> :
-      <View style={styles.metricIcon}><Icon size={14} name={icon} /></View>}
+      <View style={styles.metricIcon}><Icon size={14} name={icon} color={icon === 'Risk' ? color : undefined} /></View>}
   </View>;
 }
 
@@ -24,7 +24,7 @@ export default function DeviceCard({ device, onToggle, compact, onDetails, onMan
   const styles = useThemeStyles(baseStyles);
   const { dark } = useTheme();
   const readingsPending = device.readingsReadyAt > Date.now();
-  const riskColor = device.risk === 'Medium' ? '#995700' : '#237A2A';
+  const riskColor = { Low: '#237A2A', Medium: '#995700', High: '#B3261E' }[device.risk] ?? '#237A2A';
   const mode = device.on ? device.mode : 'Off';
   const modeColor = !device.on ? muted : device.mode === 'Standby' ? '#008C7E' : '#245DDE';
   const powerLabel = `${device.name} power`;

@@ -14,11 +14,11 @@ export default function BottomNavBar({ activeTab, onSelect }) {
         {tabs.map(tab => {
           const selected = tab === activeTab;
           return (
-            <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected }}
+            <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
               style={styles.tab} onPress={() => onSelect(tab)}>
               <View style={[styles.tabInner, selected && styles.activeTab]}>
-                <Icon name={tab} size={25} color={selected ? ink : '#C5D9E6'} />
-                <Label size={7}>{tab}</Label>
+                <Icon name={tab} size={25} color={selected ? ink : '#A6BECD'} />
+                <Label size={10} color={selected ? undefined : '#5E7A90'}>{tab}</Label>
               </View>
             </Pressable>
           );
