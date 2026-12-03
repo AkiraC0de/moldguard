@@ -392,7 +392,10 @@ export function createUserService(dependencies: {
 
     await database.$transaction(async transaction => {
       const user = await transaction.user.findUnique({ where: { id: userId }, select: AUTH_USER_SELECT })
-      if (user === null || !isSupportedUser(user)) throw new InvalidCredentialsError()
+      // Google-first accounts have no credential yet; resetting a password creates one.
+      if (user === null || user.status !== "active" || user.emailVerifiedAt === null) {
+        throw new InvalidCredentialsError()
+      }
 
       const updated = await transaction.userCredential.updateMany({
         where: { userId: user.id },
@@ -402,7 +405,13 @@ export function createUserService(dependencies: {
           lockedUntil: null,
         },
       })
-      if (updated.count !== 1) throw new InvalidCredentialsError()
+      if (updated.count === 0) {
+        await transaction.userCredential.create({
+          data: { userId: user.id, passwordHash, failedAttempts: 0, lockedUntil: null },
+        })
+      } else if (updated.count !== 1) {
+        throw new InvalidCredentialsError()
+      }
 
       await transaction.userSession.updateMany({
         where: { userId: user.id, revokedAt: null },

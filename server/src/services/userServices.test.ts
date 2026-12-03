@@ -26,7 +26,14 @@ class ResetDatabase {
   }
 
   userCredential = {
-    create: async () => undefined,
+    create: async ({ data }: { data: { passwordHash: string; failedAttempts?: number; lockedUntil?: Date | null } }) => {
+      this.userRecord.credential = {
+        passwordHash: data.passwordHash,
+        failedAttempts: data.failedAttempts ?? 0,
+        lockedUntil: data.lockedUntil ?? null,
+      }
+      return this.userRecord.credential
+    },
     updateMany: async ({ data }: { data: { passwordHash?: string; failedAttempts?: number; lockedUntil?: Date | null } }) => {
       if (this.userRecord.credential === null) return { count: 0 }
       this.userRecord.credential = { ...this.userRecord.credential, ...data }
@@ -63,15 +70,28 @@ test("resetPassword changes the password, clears lockout, and revokes sessions",
   assert.equal(database.transactionCalls, 1)
 })
 
-test("resetPassword rejects inactive and credential-less accounts without changing them", async () => {
-  for (const database of [new ResetDatabase("suspended"), new ResetDatabase("active", false)]) {
-    const service = createUserService({
-      database: database as unknown as AuthDatabase,
-      hashPassword: async () => "new-hash",
-    }) as UserService & { resetPassword(email: string, password: string): Promise<void> }
+test("resetPassword rejects inactive accounts without changing them", async () => {
+  const database = new ResetDatabase("suspended")
+  const service = createUserService({
+    database: database as unknown as AuthDatabase,
+    hashPassword: async () => "new-hash",
+  }) as UserService & { resetPassword(email: string, password: string): Promise<void> }
 
-    await assert.rejects(service.resetPassword("user@example.com", "new-password"), error => error instanceof InvalidCredentialsError)
-    assert.equal(database.userRecord.credential?.passwordHash, database.userRecord.credential?.passwordHash === "old-hash" ? "old-hash" : undefined)
-    assert.equal(database.sessions[0].revokedAt, null)
-  }
+  await assert.rejects(service.resetPassword("user@example.com", "new-password"), error => error instanceof InvalidCredentialsError)
+  assert.equal(database.userRecord.credential?.passwordHash, "old-hash")
+  assert.equal(database.sessions[0].revokedAt, null)
+})
+
+test("resetPassword creates a credential for Google-first accounts", async () => {
+  const database = new ResetDatabase("active", false)
+  const service = createUserService({
+    database: database as unknown as AuthDatabase,
+    hashPassword: async () => "new-hash",
+  }) as UserService & { resetPassword(email: string, password: string): Promise<void> }
+
+  await service.resetPassword("user@example.com", "new-password")
+
+  assert.equal(database.userRecord.credential?.passwordHash, "new-hash")
+  assert.equal(database.userRecord.credential?.failedAttempts, 0)
+  assert.notEqual(database.sessions[0].revokedAt, null)
 })

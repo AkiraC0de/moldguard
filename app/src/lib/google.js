@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
-import * as WebBrowser from 'expo-web-browser';
 import { GOOGLE_CLIENT_ID, GOOGLE_REDIRECT_URI } from './config';
+import { requestGoogleIdToken } from './googleSignIn';
 
 const NONCE_KEY = 'moldguard.auth.google.nonce';
 
@@ -37,9 +37,7 @@ export async function startGoogleSignIn() {
     return null;
   }
 
-  const result = await WebBrowser.openAuthSessionAsync(authUrl(), GOOGLE_REDIRECT_URI);
-  if (result.type !== 'success' || !result.url) throw new Error('Google sign-in was cancelled.');
-  return parseRedirect(result.url);
+  return requestGoogleIdToken();
 }
 
 export function parseRedirect(url) {

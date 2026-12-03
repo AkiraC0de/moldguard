@@ -179,7 +179,7 @@ export function createAuthController(dependencies: AuthControllerDependencies) {
     const input = request.body as PasswordResetRequestInput
     run(async () => {
       const user = await dependencies.userService.findByEmail(input.email)
-      if (user?.status === "active" && user.emailVerifiedAt !== null && user.credential !== null) {
+      if (user?.status === "active" && user.emailVerifiedAt !== null) {
         await (dependencies.requestPasswordResetOtp ?? requestPasswordResetOtp)(input.email, clientIp(request))
       } else {
         await (dependencies.reservePasswordResetRequest ?? reservePasswordResetRequest)(input.email, clientIp(request))
@@ -193,7 +193,7 @@ export function createAuthController(dependencies: AuthControllerDependencies) {
     run(async () => {
       await (dependencies.verifyPasswordResetOtp ?? verifyPasswordResetOtp)(input.email, input.code)
       const user = await dependencies.userService.findByEmail(input.email)
-      if (user === null || user.status !== "active" || user.emailVerifiedAt === null || user.credential === null) {
+      if (user === null || user.status !== "active" || user.emailVerifiedAt === null) {
         throw new AuthenticationError("Invalid password reset")
       }
       const resetToken = await (dependencies.createPasswordResetToken ?? defaultPasswordResetTokenService.createResetToken)(user.id)
