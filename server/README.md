@@ -15,6 +15,8 @@ It currently provides:
 
 The mobile app in `../app` uses these routes for sign-up, sign-in, Google, password reset, session refresh, and sign-out.
 
+Database schema, seeding, and agent rules: [docs/DATABASE.md](docs/DATABASE.md).
+
 ## Setup
 
 ### Requirements

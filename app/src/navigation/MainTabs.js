@@ -183,6 +183,17 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
     }
     setPairingOpen(true);
   }
+
+  function loadDemoData() {
+    const now = new Date();
+    const stamp = { pairedDay: localDay(now), pairedHour: now.getHours(), readingsReadyAt: now.getTime() };
+    setDevices([
+      { id: 'demo-pod-living', name: 'Living Room Pod', room: 'Living Room', ...stamp, humidity: 58, water: 41, riskPercent: 22, risk: 'Low', signal: 3, mode: 'Standby', on: true, favorite: true },
+      { id: 'demo-pod-bedroom', name: 'Bedroom Pod', room: 'Bedroom', ...stamp, humidity: 72, water: 18, riskPercent: 68, risk: 'High', signal: 2, mode: 'Dehumidifying', on: true, favorite: true },
+    ]);
+    setTourSeen(true);
+    setFilter('Favorites');
+  }
   if (pairingOpen) return <Pairing onClose={() => setPairingOpen(false)} onComplete={({ name }) => {
     const pairedAt = new Date();
     const readingsReadyAt = pairedAt.getTime() + 10 * 60 * 1000;
@@ -230,6 +241,7 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
     onManage: id => setEditIds([id]),
     onSelect: editing ? toggleSelection : openDevice,
     onToggle: togglePower,
+    onLoadDemo: loadDemoData,
   };
   const openNotifications = () => setNotificationsOpen(true);
   const background = tab === 'Analytics' ? ['#C3D6E3', '#FFFFFF'] :
