@@ -8,18 +8,33 @@ import { sharedStyles } from '../components/dashboard/sharedStyles';
 
 const secondary = '#657D96';
 const filters = ['All', 'Needs attention', 'Updates'];
-const entries = [
-  { id: 'tank', deviceId: 'nads', section: 'Needs attention', icon: 'DropOutline', color: '#C7790A',
-    title: 'Water tank almost full', time: '10 min ago',
-    description: 'Tank is 90% full. Empty it soon to keep your dehumidifier running.' },
-  { id: 'humidity', deviceId: 'jessica', section: 'Today', icon: 'DropOutline', color: '#388CEF',
-    title: 'High humidity detected', time: '9:30 AM',
-    description: 'Humidity reached 82%. Dehumidifier turned on automatically.', badge: 'Running' },
-  { id: 'connection', deviceId: 'nads', section: 'Today', icon: 'Signal', color: '#6E8BA8',
-    title: 'Pod reconnected', time: '8:45 AM', description: 'Your pod is online and monitoring again.' },
-  { id: 'normal', deviceId: 'jessica', section: 'Yesterday', icon: 'CheckCircle', color: '#2D9360',
-    title: 'Humidity back to normal', time: '6:20 PM', description: 'Humidity returned to your target range.' },
-];
+function buildEntries(devices, preferences) {
+  const out = [];
+  for (const device of devices) {
+    if (device.tankFull && preferences?.tank !== false) {
+      out.push({ id: `tank-${device.id}`, deviceId: device.id, section: 'Needs attention', icon: 'DropOutline', color: '#C7790A',
+        title: 'Water tank full', time: 'Just now',
+        description: `Tank is ${device.water ?? 100}% full. Empty it to keep dehumidifying.` });
+    }
+    if (device.faultCode != null) {
+      out.push({ id: `fault-${device.id}`, deviceId: device.id, section: 'Needs attention', icon: 'Risk', color: '#B3261E',
+        title: `Device fault ${device.faultCode}`, time: 'Just now',
+        description: 'The pod reported a fault code. Check the device before continuing.' });
+    }
+    if (device.risk === 'High' && preferences?.mold !== false) {
+      out.push({ id: `mold-${device.id}`, deviceId: device.id, section: 'Needs attention', icon: 'Risk', color: '#B3261E',
+        title: 'Mold risk is high', time: 'Just now',
+        description: `Risk index ${device.riskPercent ?? '—'} in ${device.room}. Dehumidification is recommended.` });
+    }
+    if (device.on && device.tankFull !== true && device.faultCode == null && device.risk !== 'High') {
+      const temperature = device.temperature != null ? `${Number(device.temperature).toFixed(1)}°C · ` : '';
+      out.push({ id: `ok-${device.id}`, deviceId: device.id, section: 'Today', icon: 'CheckCircle', color: '#2D9360',
+        title: 'Readings within range', time: 'Just now',
+        description: `${temperature}${device.humidity}% RH, mold risk ${device.risk}.` });
+    }
+  }
+  return out;
+}
 
 function NotificationCard({ entry, device, onViewDevice }) {
   const styles = useThemeStyles(baseStyles);
@@ -55,6 +70,7 @@ export default function Notifications({ devices, onViewDevice, onClose, preferen
   }, [settingsOpen, onClose]);
 
   const deviceMap = new Map(devices.map(device => [device.id, device]));
+  const entries = buildEntries(devices, preferences);
   const available = entries.filter(entry => deviceMap.has(entry.deviceId));
   const attentionCount = available.filter(entry => entry.section === 'Needs attention').length;
   const sections = filter === 'Needs attention' ? ['Needs attention'] :

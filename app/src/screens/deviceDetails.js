@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, BackHandler, Image, PanResponder, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
-import { Icon, Label, ink } from '../components/dashboard/ui';
+import { Icon, Label, ink, muted } from '../components/dashboard/ui';
 import AlertSettings from '../components/dashboard/alertSettings';
 import { sharedStyles } from '../components/dashboard/sharedStyles';
 
@@ -129,6 +129,13 @@ export default function DeviceDetails({ device, onClose, onToggle, onAlertChange
               colors={device.risk === 'Medium' ? ['#FFCC32', '#FFF2C0'] : ['#5EDDD1', '#D1FCF2']} />
           </>}
         </View>
+        {device.on && !readingsPending && !alertsOpen && <View style={styles.liveStrip}>
+          <Label size={11} weight={700}>{device.temperature != null ? `${Number(device.temperature).toFixed(1)}°C` : '—'}</Label>
+          <Label size={11} color={muted}>·</Label>
+          <Label size={11} color={device.tankFull ? '#B3261E' : muted}>{device.tankFull ? 'Tank full' : `${device.water ?? '—'}% tank`}</Label>
+          {device.faultCode != null && <><Label size={11} color={muted}>·</Label><Label size={11} weight={700} color="#B3261E">Fault {device.faultCode}</Label></>}
+          {device.tankFull && <Label size={11} weight={700} color="#B3261E">· Empty the tank</Label>}
+        </View>}
         {device.on && readingsPending && !alertsOpen && <Label size={11} style={styles.readingsStatus}>Collecting first readings</Label>}
         <View style={[styles.detailPod, alertsOpen && styles.hiddenDetail]}
           onLayout={({ nativeEvent: { layout: { width, height } } }) => setPanelSize({ width, height })}>
@@ -151,6 +158,7 @@ const baseStyles = StyleSheet.create({
   gaugeTrack: { height: 181, width: 45, borderRadius: 22, backgroundColor: '#EDF2F5', justifyContent: 'flex-end', overflow: 'hidden' },
   gaugePlaceholder: { textAlign: 'center', paddingBottom: 7 },
   readingsStatus: { marginTop: -12, marginBottom: 12, textAlign: 'center' },
+  liveStrip: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 5, marginTop: -8, marginBottom: 10 },
   gaugeFill: { borderRadius: 22, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 5 },
   details: { flex: 1, backgroundColor: '#FCFDFE' },
   detailContent: { flexGrow: 1, alignItems: 'center', paddingTop: 26 },

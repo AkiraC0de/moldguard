@@ -126,6 +126,15 @@ export async function signOut(session) {
   await clearSession();
 }
 
+export async function getSession() {
+  let session = await loadSession();
+  if (!session?.accessToken) return null;
+  if (session.expiresAt - Date.now() < 60_000) {
+    try { session = await refreshTokens(session); } catch { return null; }
+  }
+  return session;
+}
+
 export async function restoreSession() {
   let session = await loadSession();
   if (!session?.accessToken || !session?.refreshToken) return null;

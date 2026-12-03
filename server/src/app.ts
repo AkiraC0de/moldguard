@@ -3,6 +3,7 @@ import cookieParser from "cookie-parser"
 import cors from "cors"
 import helmet from "helmet"
 import { createDefaultAuthRouter } from "./routes/authRoutes.js"
+import { createSensorRouter } from "./routes/sensorRoutes.js"
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js"
 import { env } from "./config/env.js"
 
@@ -23,6 +24,7 @@ export function createApp(
   app.use(express.urlencoded({ extended: false, limit: "20kb" }))
   app.use(cookieParser())
   app.use("/api/auth", authRoutes)
+  app.use("/api/devices", createSensorRouter())
   app.use(notFoundHandler)
   app.use(errorHandler)
 

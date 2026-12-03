@@ -85,7 +85,7 @@ export default function DeviceCard({ device, onToggle, compact, onDetails, onMan
       {editing ? <View style={styles.powerSpace} /> : <ToggleSwitch value={device.on} accessibilityLabel={powerLabel} onPress={onToggle} />}
     </View>
     <View pointerEvents="none" style={styles.deviceBottom}>
-      {device.on && <Label size={10} color={muted} style={styles.mode}>Current Mode: <Label size={10} weight={700} color={modeColor}>{mode}</Label></Label>}
+      {device.on && <Label size={10} color={muted} style={styles.mode}>Current Mode: <Label size={10} weight={700} color={modeColor}>{mode}</Label>{device.temperature != null ? ` · ${Number(device.temperature).toFixed(1)}°C` : ''}</Label>}
       <View style={styles.metrics}>
         <Metric title="RH" small value={readingsPending ? '—' : device.on ? `${device.humidity}%` : null} icon="Drop" />
         <Metric title="Connection" value={device.on ? "Online" : "Offline"} color={device.on ? "#459639" : "#C93429"} icon="connection" />

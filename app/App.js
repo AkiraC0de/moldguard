@@ -77,11 +77,11 @@ function PasswordIcon({ visible }) {
   </Svg>;
 }
 
-function Field({ y, label, visible, toggle, ...input }) {
+function Field({ y, label, visible, toggle, invalid, ...input }) {
   return <At x={34} y={y} w={322}>
     <Copy size={11} face="Poppins_600SemiBold" style={styles.label}>{label}</Copy>
-    <View style={styles.inputBox}>
-      <TextInput {...input} accessibilityLabel={label} style={styles.input} autoCorrect={false}
+    <View style={[styles.inputBox, invalid && styles.inputBoxInvalid]}>
+      <TextInput {...input} accessibilityLabel={label} aria-invalid={invalid || undefined} style={styles.input} autoCorrect={false}
         selectionColor={TEAL} secureTextEntry={toggle ? !visible : undefined} />
       {toggle && <Pressable hitSlop={8} accessibilityRole="button" accessibilityLabel={visible ? 'Hide password' : 'Show password'}
         onPress={toggle} style={styles.eye}><PasswordIcon visible={visible} /></Pressable>}
@@ -131,6 +131,7 @@ function MoldGuard() {
   const [accepted, setAccepted] = useState(false);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
+  const [errorField, setErrorField] = useState(null);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [resetToken, setResetToken] = useState('');
@@ -248,17 +249,23 @@ function MoldGuard() {
     };
   }, [screen, slide, leavingIntro]);
 
+  function clearError() {
+    if (error) setError('');
+    if (errorField) setErrorField(null);
+  }
+
   async function submit() {
     if (busy) return;
-    if (signup && !name.trim()) { setError('Enter your name.'); return; }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError('Enter a valid email address.'); return; }
+    if (signup && !name.trim()) { setError('Enter your name.'); setErrorField('name'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError('Enter a valid email address.'); setErrorField('email'); return; }
     if (signup ? password.length < 8 : !password) {
-      setError(signup ? 'Use at least 8 characters.' : 'Enter your password.'); return;
+      setError(signup ? 'Use at least 8 characters.' : 'Enter your password.'); setErrorField('password'); return;
     }
-    if (signup && !accepted) { setError('Accept the terms to continue.'); return; }
+    if (signup && !accepted) { setError('Accept the terms to continue.'); setErrorField('terms'); return; }
 
     setBusy(true);
     setError('');
+    setErrorField(null);
     try {
       if (signup) {
         await signUpRequest({ name: name.trim(), email: email.trim().toLowerCase(), password });
@@ -272,6 +279,7 @@ function MoldGuard() {
       }
     } catch (failure) {
       setError(failure.message);
+      setErrorField(failure.status === 401 ? 'password' : null);
     } finally {
       setBusy(false);
     }
@@ -279,9 +287,10 @@ function MoldGuard() {
 
   async function verifySignup() {
     if (busy) return;
-    if (!/^\d{6}$/.test(code)) { setError('Enter the six-digit code from your email.'); return; }
+    if (!/^\d{6}$/.test(code)) { setError('Enter the six-digit code from your email.'); setErrorField('code'); return; }
     setBusy(true);
     setError('');
+    setErrorField(null);
     try {
       const user = await signUpVerify(email.trim().toLowerCase(), code);
       setAccount(user);
@@ -452,11 +461,14 @@ function MoldGuard() {
               <Caption x={75} w={244} y={signup ? 280 : 286} size={12} color={MUTED}>
                 {signup ? 'Fill your information below or register with your social account.' : 'Hi! Welcome Back, you’ve been missed.'}
               </Caption>
-              {signup && <Field y={331} label="Name" value={name} onChangeText={setName} autoComplete="name" />}
-              <Field y={signup ? 398 : 336} label="Email" value={email} onChangeText={setEmail}
-                autoComplete="email" autoCapitalize="none" keyboardType="email-address" />
-              <Field y={signup ? 470 : 412} label="Password" value={password} onChangeText={setPassword}
-                autoComplete={signup ? 'new-password' : 'current-password'} autoCapitalize="none"
+              {signup && <Field y={331} label="Name" value={name} onChangeText={value => { setName(value); clearError(); }}
+                autoComplete="name" invalid={errorField === 'name'} returnKeyType="next" autoFocus />}
+              <Field y={signup ? 398 : 336} label="Email" value={email} onChangeText={value => { setEmail(value); clearError(); }}
+                autoComplete="email" autoCapitalize="none" keyboardType="email-address" invalid={errorField === 'email'}
+                returnKeyType="next" autoFocus={!signup} />
+              <Field y={signup ? 470 : 412} label="Password" value={password} onChangeText={value => { setPassword(value); clearError(); }}
+                autoComplete={signup ? 'new-password' : 'current-password'} autoCapitalize="none" invalid={errorField === 'password'}
+                returnKeyType="go" onSubmitEditing={submit}
                 visible={visible} toggle={() => setVisible(!visible)} />
               {signup ? <At x={34} y={535} w={322} h={24} style={styles.terms}>
                 <Pressable accessibilityRole="checkbox" accessibilityLabel="Agree to Terms and Conditions"
@@ -497,7 +509,8 @@ function MoldGuard() {
                   <Copy color="#212121" size={24} face="Poppins_700Bold">{code[index] ?? ''}</Copy>
                 </View>)}
                 <TextInput accessibilityLabel="Six-digit verification code" style={styles.otpInput}
-                  value={code} onChangeText={value => { setCode(value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
+                  value={code} onChangeText={value => { setCode(value.replace(/\D/g, '').slice(0, 6)); clearError(); }}
+                  onSubmitEditing={verifySignup} returnKeyType="go"
                   keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code"
                   caretHidden selectionColor="transparent" />
               </At>
@@ -518,8 +531,9 @@ function MoldGuard() {
               </At>
               <Caption y={158} size={24} face="Poppins_700Bold" header>Forgot Password</Caption>
               <Caption x={43} w={304} y={196} size={12} color={MUTED}>Enter your account email and we’ll send a six-digit reset code.</Caption>
-              <Field y={262} label="Email" value={email} onChangeText={setEmail}
-                autoComplete="email" autoCapitalize="none" keyboardType="email-address" />
+              <Field y={262} label="Email" value={email} onChangeText={value => { setEmail(value); clearError(); }}
+                autoComplete="email" autoCapitalize="none" keyboardType="email-address" invalid={errorField === 'email'}
+                returnKeyType="send" onSubmitEditing={sendResetCode} autoFocus />
               {!!error && <Caption x={34} w={322} y={330} size={11} color="#A22E36">{error}</Caption>}
               <Button x={34} y={356} w={322} label={busy ? 'Please wait…' : 'Send Reset Code'} disabled={busy} onPress={sendResetCode} />
               <At y={420} style={styles.inline}><Action onPress={() => { setPassword(''); navigate('signin'); }}>Back to sign in</Action></At>
@@ -546,8 +560,9 @@ function MoldGuard() {
             {screen === 'reset-new' && <>
               <Caption y={196} size={24} face="Poppins_700Bold" header>New Password</Caption>
               <Caption x={43} w={304} y={234} size={12} color={MUTED}>Choose a new password for {email.trim()}.</Caption>
-              <Field y={300} label="New Password" value={resetPassword} onChangeText={setResetPassword}
-                autoComplete="new-password" autoCapitalize="none"
+              <Field y={300} label="New Password" value={resetPassword} onChangeText={value => { setResetPassword(value); clearError(); }}
+                autoComplete="new-password" autoCapitalize="none" invalid={errorField === 'password'}
+                returnKeyType="go" onSubmitEditing={saveNewPassword} autoFocus
                 visible={visible} toggle={() => setVisible(!visible)} />
               {!!error && <Caption x={34} w={322} y={372} size={11} color="#A22E36">{error}</Caption>}
               <Button x={34} y={398} w={322} label={busy ? 'Please wait…' : 'Save Password'} disabled={busy} onPress={saveNewPassword} />
@@ -584,6 +599,7 @@ const styles = StyleSheet.create({
   inputBox: { height: 36, flexDirection: 'row', alignItems: 'center', borderRadius: 10,
     backgroundColor: '#F9F9F9', borderColor: '#D6DCE2', borderWidth: StyleSheet.hairlineWidth,
     shadowColor: NAVY, shadowOpacity: 0.25, shadowRadius: 2, shadowOffset: { width: 0, height: 0 }, elevation: 2 },
+  inputBoxInvalid: { borderColor: '#A22E36', borderWidth: 1.5, backgroundColor: '#FFF7F7' },
   input: { flex: 1, height: '100%', paddingHorizontal: 14, paddingVertical: 0, color: NAVY,
     fontFamily: 'Poppins_400Regular', fontSize: 13 },
   eye: { width: 44, height: 36, alignItems: 'center', justifyContent: 'center' },

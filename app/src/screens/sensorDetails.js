@@ -72,7 +72,7 @@ export default function SensorDetails({ device, onClose, onToggle, onDeviceChang
   }
   const [settingsOpen, setSettingsOpen] = useState(false);
   const reading = sensorReadings[device.id] ?? {
-    risk: device.riskPercent, humidity: String(device.humidity), temperature: '25',
+    risk: device.riskPercent, humidity: String(device.humidity), temperature: device.temperature != null ? Number(device.temperature).toFixed(1) : '25',
     dewPoint: '14.5', running: false, note: 'Sample readings for the newly added pod.',
   };
   const running = device.on && reading.running;

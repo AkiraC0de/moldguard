@@ -19,6 +19,8 @@ import Notifications from '../screens/notifications';
 import { useNotificationPreferences } from '../screens/notificationSettings';
 import BottomNavBar from './BottomNavBar';
 import { DeviceEditToolbar } from '../components/dashboard/deviceList';
+import { useSensorFeed } from '../hooks/useSensorFeed';
+import { toDevicePatch } from '../lib/sensors';
 
 const profilePhoto = require('../../assets/moldguard/hayley-profile.jpg');
 const initialDevices = [
@@ -51,6 +53,14 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
   const [filter, setFilter] = useState('Favorites');
   const [devices, setDevices] = useState(() =>
     (saved?.devices ?? (account.seeded ? initialDevices : [])));
+
+  useSensorFeed(devices, (id, reading) => {
+    const patch = toDevicePatch(reading);
+    if (!patch) return;
+    setDevices(current => current.map(device => (
+      device.id === id ? { ...device, ...patch, readingsReadyAt: undefined } : device
+    )));
+  });
   const analyticsControls = { period, onPeriod, day, onDay, week, onWeek, month, onMonth, dailyOnly: !account.seeded, today,
     hasNewPods: devices.some(device => device.readingsReadyAt) };
   const [, refreshReadings] = useState(0);
