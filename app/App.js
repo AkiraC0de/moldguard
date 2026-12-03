@@ -48,7 +48,7 @@ function Caption({ y, children, size, color, face, x = 0, w = 390, header }) {
 
 function Button({ x, y, w, h = 39, label, onPress, secondary, intro, disabled }) {
   return <At x={x} y={y} w={w} h={h}>
-    <Pressable accessibilityRole="button" disabled={disabled} hitSlop={4} onPress={onPress}
+    <Pressable accessibilityRole="button" disabled={disabled} hitSlop={6} onPress={onPress}
       style={({ pressed }) => [styles.fill, { borderRadius: intro ? 10 : 20,
         backgroundColor: secondary ? '#F5F5F5' : NAVY, opacity: pressed ? 0.75 : 1 }]}>
       <Copy size={13} color={secondary ? NAVY : '#FFF'} face={intro ? 'Poppins_500Medium' : 'Poppins_700Bold'}>{label}</Copy>
@@ -57,8 +57,9 @@ function Button({ x, y, w, h = 39, label, onPress, secondary, intro, disabled })
 }
 
 function Action({ children, onPress, bold, color = TEAL }) {
-  return <Copy accessibilityRole="button" onPress={onPress} color={color} size={10}
-    face={bold ? 'Poppins_700Bold' : 'Poppins_500Medium'} style={styles.underline}>{children}</Copy>;
+  return <Pressable accessibilityRole="button" hitSlop={14} onPress={onPress}>
+    <Copy color={color} size={10} face={bold ? 'Poppins_700Bold' : 'Poppins_500Medium'} style={styles.underline}>{children}</Copy>
+  </Pressable>;
 }
 
 function GoogleMark() {

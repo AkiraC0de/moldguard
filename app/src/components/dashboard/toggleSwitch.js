@@ -13,7 +13,7 @@ export default function ToggleSwitch({ value, onPress, accessibilityLabel, style
     accessibilityLabel={accessibilityLabel}
     accessibilityState={{ checked: value }}
     aria-checked={value}
-    hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+    hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
     onPress={onPress}
     style={[styles.track, { backgroundColor: trackColor }, value && styles.on, style]}
   >

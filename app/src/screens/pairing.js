@@ -132,7 +132,7 @@ export default function Pairing({ onClose, onComplete }) {
     <StatusBar barStyle="light-content" />
     <SafeAreaView style={sharedStyles.screen}>
       <View style={styles.toolbar}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={back} style={styles.back}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={8} onPress={back} style={styles.back}>
           <Icon name="Back" size={20} color="#9FBCCD" />
         </Pressable>
       </View>
@@ -162,7 +162,7 @@ export default function Pairing({ onClose, onComplete }) {
     <StatusBar barStyle="dark-content" />
     <SafeAreaView style={sharedStyles.screen}>
       <View style={styles.toolbar}>
-        <Pressable accessibilityRole="button" accessibilityLabel={history.length === 1 ? 'Close pairing' : 'Back'}
+        <Pressable accessibilityRole="button" accessibilityLabel={history.length === 1 ? 'Close pairing' : 'Back'} hitSlop={8}
           onPress={back} style={styles.back}><Icon name="Back" size={20} color={slate} /></Pressable>
       </View>
       <KeyboardAvoidingView style={sharedStyles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>

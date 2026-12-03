@@ -103,14 +103,14 @@ export default function Analytics({ devices, onSelect, onAdd, onCheckDevices, on
   return <View style={styles.overview}>
     <View style={styles.overviewHeader}>
       <Label size={18} weight={700} accessibilityRole="header" style={styles.flex}>Analytics and History</Label>
-      <Pressable accessibilityRole="button" accessibilityLabel={searchOpen ? 'Close search' : 'Search devices'}
+      <Pressable accessibilityRole="button" hitSlop={8} accessibilityLabel={searchOpen ? 'Close search' : 'Search devices'}
         style={styles.headerAction} onPress={() => { setSearchOpen(!searchOpen); setSearch(''); }}>
         <Icon name="Search" size={17} />
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Add a device" style={styles.headerAction} onPress={onAdd}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Add a device" hitSlop={8} style={styles.headerAction} onPress={onAdd}>
         <Icon name="Plus" size={22} />
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Notifications" style={styles.headerAction} onPress={onNotifications}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Notifications" hitSlop={8} style={styles.headerAction} onPress={onNotifications}>
         <Icon name="Bell" size={23} />
       </Pressable>
     </View>

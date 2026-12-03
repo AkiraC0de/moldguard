@@ -63,7 +63,7 @@ export default function WeatherForecast({ onClose }) {
       </View>
       <SafeAreaView style={styles.screen}>
         <View style={styles.toolbar}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Back to Home" onPress={onClose} style={styles.back}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Back to Home" hitSlop={8} onPress={onClose} style={styles.back}>
             <Icon name="Back" color="#FFF" size={22} />
           </Pressable>
           <Label size={10} weight={600} color="#FFF" style={styles.demo}>Sample forecast</Label>

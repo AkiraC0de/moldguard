@@ -134,19 +134,19 @@ export function AnalyticsPeriod({ period, onPeriod, day, onDay, week, onWeek, mo
     <View style={styles.periodOptions}>
       {(dailyOnly ? ['24 Hours'] : Object.keys(periods)).map(item => <Pressable key={item}
         accessibilityRole="tab" accessibilityState={{ selected: item === period }} aria-selected={item === period}
-        onPress={() => onPeriod(item)}
+        onPress={() => onPeriod(item)} hitSlop={{ top: 8, bottom: 8 }}
         style={[styles.pill, item === period && styles.active]}>
         <Label size={10} weight={700} color={item === period ? '#FFF' : muted}>{item}</Label>
       </Pressable>)}
     </View>
     <View style={styles.dateRow}>
-      <Pressable accessibilityRole="button" accessibilityLabel={'Previous ' + noun} style={styles.dateArrow} onPress={() => select(shift(selected, -1))}>
+      <Pressable accessibilityRole="button" accessibilityLabel={'Previous ' + noun} hitSlop={10} style={styles.dateArrow} onPress={() => select(shift(selected, -1))}>
         <Icon name="Back" size={14} />
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={'Choose a ' + noun + ', ' + format(selected)} style={styles.dateLabel} onPress={() => setDraft(selected)}>
+      <Pressable accessibilityRole="button" accessibilityLabel={'Choose a ' + noun + ', ' + format(selected)} hitSlop={{ top: 8, bottom: 8 }} style={styles.dateLabel} onPress={() => setDraft(selected)}>
         <Label size={10} weight={700}>{format(selected)}</Label><View style={styles.dateCaret}><Icon name="ChevronRight" size={11} /></View>
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={'Next ' + noun} disabled={selected >= latest}
+      <Pressable accessibilityRole="button" accessibilityLabel={'Next ' + noun} hitSlop={10} disabled={selected >= latest}
         style={[styles.dateArrow, selected >= latest && styles.disabled]} onPress={() => select(shift(selected, 1))}>
         <Icon name="ChevronRight" size={14} />
       </Pressable>

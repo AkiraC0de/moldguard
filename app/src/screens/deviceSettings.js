@@ -299,7 +299,7 @@ export default function DeviceSettings({ device, onChange, onRemove, onClose }) 
     <SafeAreaView style={baseSharedStyles.screen}>
       <KeyboardAvoidingView style={baseSharedStyles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={styles.toolbar}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Back" style={styles.toolbarAction} onPress={back}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={8} style={styles.toolbarAction} onPress={back}>
             <Icon name="Back" size={19} color="#65899E" />
           </Pressable>
           <Label size={15} weight={700} accessibilityRole="header">{titles[page]}</Label>

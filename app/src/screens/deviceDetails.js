@@ -109,7 +109,7 @@ export default function DeviceDetails({ device, onClose, onToggle, onAlertChange
       <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={styles.detailContent} scrollEnabled={!alertsOpen}
         accessibilityElementsHidden={alertsOpen} importantForAccessibility={alertsOpen ? 'no-hide-descendants' : 'auto'}>
-        <Pressable style={styles.detailBack} accessibilityRole="button" accessibilityLabel="Back to Home" onPress={onClose}>
+        <Pressable style={styles.detailBack} accessibilityRole="button" accessibilityLabel="Back to Home" hitSlop={8} onPress={onClose}>
           <Icon name="Back" size={20} />
         </Pressable>
         <Label size={20} weight={700} accessibilityRole="header">{device.name}</Label>

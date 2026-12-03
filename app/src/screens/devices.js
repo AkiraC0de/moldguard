@@ -9,10 +9,10 @@ export default function Devices({ onAdd, onNotifications, editIds, ...listProps 
   return <View style={styles.content}>
     {editIds === null && <View style={styles.header}>
       <Label size={22} weight={700} accessibilityRole="header" style={styles.heading}>My Devices</Label>
-      <Pressable style={styles.action} accessibilityRole="button" accessibilityLabel="Add a device" onPress={onAdd}>
+      <Pressable style={styles.action} hitSlop={8} accessibilityRole="button" accessibilityLabel="Add a device" onPress={onAdd}>
         <Icon name="Plus" size={19} />
       </Pressable>
-      <Pressable style={styles.action} accessibilityRole="button" accessibilityLabel="Notifications" onPress={onNotifications}>
+      <Pressable style={styles.action} hitSlop={8} accessibilityRole="button" accessibilityLabel="Notifications" onPress={onNotifications}>
         <Icon name="Bell" size={18} />
       </Pressable>
     </View>}

@@ -63,7 +63,7 @@ function Row({ title, icon, subtitle, value, onPress, toggle, onToggle }) {
     {onPress && <Copy size={18} color={slate}>›</Copy>}
     {toggle !== undefined && <ToggleSwitch accessibilityLabel={title} value={toggle} onPress={() => onToggle(!toggle)} />}
   </>;
-  return onPress ? <Pressable accessibilityRole="button" style={styles.row} onPress={onPress}>{content}</Pressable>
+  return onPress ? <Pressable accessibilityRole="button" hitSlop={{ top: 4, bottom: 4 }} style={styles.row} onPress={onPress}>{content}</Pressable>
     : <View style={styles.row}>{content}</View>;
 }
 
@@ -194,7 +194,7 @@ export default function Me({ profile, onProfileChange, avatar, devices, preferen
       <SafeAreaView edges={isOverview ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']} style={sharedStyles.screen}>
         <View style={styles.toolbar}>
           <View style={styles.toolbarButton}>
-            {!isOverview && <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={back} style={styles.toolbarButton}>
+            {!isOverview && <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={8} onPress={back} style={styles.toolbarButton}>
               <Icon name="Back" size={20} color={dark ? '#F1F6FA' : slate} />
             </Pressable>}
           </View>
