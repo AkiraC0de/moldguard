@@ -133,6 +133,8 @@ function MoldGuard() {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [errorField, setErrorField] = useState(null);
+  const otpRef = useRef(null);
+  const resetOtpRef = useRef(null);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [resetToken, setResetToken] = useState('');
@@ -510,13 +512,15 @@ function MoldGuard() {
               <Caption y={193} size={12} color={MUTED}>Please enter the code we just sent to email</Caption>
               <Caption y={211} size={12} color={TEAL}>{email.trim()}</Caption>
               <At x={43} y={263} w={305} h={45} style={styles.otp}>
-                {Array.from({ length: 6 }, (_, index) => <View key={index} style={styles.otpBox}>
+                {Array.from({ length: 6 }, (_, index) => <Pressable key={index} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+                  onPress={() => otpRef.current?.focus()} style={styles.otpBox}>
                   <Copy color="#212121" size={24} face="Poppins_700Bold">{code[index] ?? ''}</Copy>
-                </View>)}
-                <TextInput accessibilityLabel="Six-digit verification code" style={styles.otpInput}
+                </Pressable>)}
+                <TextInput ref={otpRef} accessibilityLabel="Six-digit verification code" style={styles.otpInput}
                   value={code} onChangeText={value => { setCode(value.replace(/\D/g, '').slice(0, 6)); clearError('code'); }}
-                  onSubmitEditing={verifySignup} returnKeyType="go"
-                  keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code"
+                  onSubmitEditing={verifySignup} returnKeyType="go" autoFocus importantForAutofill="yes"
+                  keyboardType="number-pad" textContentType="oneTimeCode"
+                  autoComplete={Platform.OS === 'android' ? 'sms-otp' : 'one-time-code'}
                   caretHidden selectionColor="transparent" />
               </At>
               <Caption y={321} size={12} color={MUTED}>Didn’t receive code?</Caption>
@@ -549,12 +553,15 @@ function MoldGuard() {
               <Caption y={193} size={12} color={MUTED}>Enter the code we sent to</Caption>
               <Caption y={211} size={12} color={TEAL}>{email.trim()}</Caption>
               <At x={43} y={263} w={305} h={45} style={styles.otp}>
-                {Array.from({ length: 6 }, (_, index) => <View key={index} style={styles.otpBox}>
+                {Array.from({ length: 6 }, (_, index) => <Pressable key={index} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+                  onPress={() => resetOtpRef.current?.focus()} style={styles.otpBox}>
                   <Copy color="#212121" size={24} face="Poppins_700Bold">{resetCode[index] ?? ''}</Copy>
-                </View>)}
-                <TextInput accessibilityLabel="Six-digit password reset code" style={styles.otpInput}
-                  value={resetCode} onChangeText={value => { setResetCode(value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
-                  keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code"
+                </Pressable>)}
+                <TextInput ref={resetOtpRef} accessibilityLabel="Six-digit password reset code" style={styles.otpInput}
+                  value={resetCode} onChangeText={value => { setResetCode(value.replace(/\D/g, '').slice(0, 6)); clearError('code'); }}
+                  onSubmitEditing={checkResetCode} returnKeyType="go" autoFocus importantForAutofill="yes"
+                  keyboardType="number-pad" textContentType="oneTimeCode"
+                  autoComplete={Platform.OS === 'android' ? 'sms-otp' : 'one-time-code'}
                   caretHidden selectionColor="transparent" />
               </At>
               {!!error && <Caption x={33} w={322} y={330} size={11} color="#A22E36">{error}</Caption>}
