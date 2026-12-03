@@ -468,6 +468,7 @@ function MoldGuard() {
               {!!(error || notice) && <Caption x={33} w={322} y={360} size={11} color={error ? '#A22E36' : TEAL}>{error || notice}</Caption>}
               <Button x={33} y={383} w={322} label={busy ? 'Please wait…' : 'Verify'} disabled={busy} onPress={verifySignup} />
               <At y={435} style={styles.inline}><Action onPress={() => navigate('signup')}>Edit email</Action></At>
+              <At y={468} style={styles.inline}><Action onPress={() => navigate('signin')}>Already have an account? Sign in</Action></At>
             </>}
 
             {screen === 'forgot' && <>
