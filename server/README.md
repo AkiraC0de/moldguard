@@ -8,12 +8,15 @@ It currently provides:
 - Email/password sign-in
 - Google sign-in
 - Password reset by email
+- Change password while signed in
 - Session refresh and logout
 - Current user profile (`GET /api/auth/me`, bearer token)
+- Simulated sensor readings (`GET /api/devices/:deviceId/reading`, bearer token)
 - Verification emails through Gmail
 - Database and Redis connections
 
-The mobile app in `../app` uses these routes for sign-up, sign-in, Google, password reset, session refresh, and sign-out.
+The mobile app in `../app` uses these routes for sign-up, sign-in, Google, password reset, session
+refresh, sign-out, and sensor polling.
 
 Database schema, seeding, and agent rules: [docs/DATABASE.md](docs/DATABASE.md).
 
@@ -226,6 +229,33 @@ POST /api/auth/password-reset/confirm
 
 After a successful reset, sign in again. Existing sessions are logged out.
 
+### Change a password while signed in
+
+```http
+POST /api/auth/change-password
+Authorization: Bearer ***
+```
+
+```json
+{
+  "currentPassword": "the-current-password",
+  "newPassword": "a-new-password-at-least-8-characters"
+}
+```
+
+The route requires a valid access token. It verifies the current password with the same
+failed-attempt limit and lockout as sign-in, hashes the new password with Argon2id, and revokes
+every active session for the account. A successful change returns:
+
+```json
+{
+  "message": "Password changed. Please sign in again."
+}
+```
+
+A wrong current password returns HTTP `401` with `{ "error": "Current password is incorrect" }`.
+Passwords are never logged or echoed back.
+
 ### Sign in with Google
 
 The client completes Google sign-in first, then sends the Google ID token:
@@ -329,6 +359,27 @@ await sendEmail({
 
 There is no public endpoint for sending arbitrary email.
 
+## Sensor readings API
+
+```http
+GET /api/devices/:deviceId/reading
+Authorization: Bearer <access token>
+```
+
+The route requires a valid bearer token, returns `Cache-Control: no-store`, and currently serves a
+deterministic simulator that speaks the payload in
+[docs/SENSOR_API.md](docs/SENSOR_API.md). There is no device-command endpoint: `power_on` is
+observed state, and the mobile app keeps its local power switch as the UI authority.
+
+Polling behavior, readiness (`readingsReadyAt`, ten minutes after pairing), stale/offline handling,
+and the exact payload are documented in [docs/SENSOR_API.md](docs/SENSOR_API.md).
+
+Rate limits:
+
+- Authentication routes: 300 requests per 15 minutes per IP.
+- Sensor reading route: 2400 requests per 15 minutes per signed-in user. Three pods polling every
+  6 seconds use 450 requests per window, so normal polling does not drain the auth budget.
+
 ## Common responses
 
 Invalid request data returns HTTP `400`:
@@ -346,10 +397,28 @@ Too many requests returns HTTP `429`.
 
 ## Testing
 
-Run the server tests:
+Run the server tests (auth suite plus the sensor simulator contract):
 
 ```bash
-npm run test:auth
+npm test
+```
+
+Run only the sensor simulator contract:
+
+```bash
+npm run test:sensors
+```
+
+Run the sensor rate-limiter tests:
+
+```bash
+npx tsx --test src/lib/rateLimiter.test.ts
+```
+
+Build the TypeScript server:
+
+```bash
+npm run build
 ```
 
 Check the required authentication secrets without printing them:
@@ -366,7 +435,21 @@ npm run test:auth:redis
 
 The live Redis test uses the dedicated `TEST_REDIS_URL` database. It is safe to use a separate Upstash Redis database for this value. It must not point to the server's main `REDIS_URL`.
 
+The mobile helper checks live in `../app`:
+
+```bash
+cd ../app
+node --test tests/sensors.test.mjs
+node scripts/check-sensor-helpers.mjs
+../server/node_modules/.bin/tsx scripts/check-sensor-contract.mjs
+```
+
 ## Current limitations
 
-- Device, sensor-reading, and notification APIs are not implemented yet.
+- Sensor readings are served by the simulator in `src/services/sensorSimulator.ts`; a real device
+  backend must implement the same payload. Device-command and notification APIs are not implemented
+  yet.
+- The mobile app labels simulator readings, local-only controls, sample analytics, and connection
+  modes as preview/sample data. Device settings and notification preferences are stored on the phone
+  only; no device-command or push-notification path exists.
 - Native Google sign-in requires an Android/iOS OAuth client registered with the app's package/bundle and redirect scheme; the web build works with the Web client.

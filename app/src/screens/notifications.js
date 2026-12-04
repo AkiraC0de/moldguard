@@ -5,37 +5,72 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import NotificationSettings from './notificationSettings';
 import { Icon, Label, ink } from '../components/dashboard/ui';
 import { sharedStyles } from '../components/dashboard/sharedStyles';
+import { STALE_AFTER_MS } from '../hooks/useSensorFeed';
+import { readingAttention } from '../lib/sensors';
 
 const secondary = '#657D96';
 const filters = ['All', 'Needs attention', 'Updates'];
-function buildEntries(devices, preferences) {
+
+// Alert times come from the reading that triggered them, never from render time.
+export function readingTimeLabel(lastReadingAt, now = Date.now()) {
+  const at = typeof lastReadingAt === 'number' ? lastReadingAt : Date.parse(lastReadingAt ?? '');
+  if (!Number.isFinite(at)) return 'Time unknown';
+  const seconds = Math.max(0, Math.round((now - at) / 1000));
+  if (seconds < 5) return 'Now';
+  if (seconds < 60) return `${seconds} s ago`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function buildEntries(devices, preferences, now) {
   const out = [];
   for (const device of devices) {
+    const time = readingTimeLabel(device.lastReadingAt, now);
+    const missingReadings = readingAttention(device, now, STALE_AFTER_MS);
+    if (missingReadings) {
+      const waiting = missingReadings.reason === 'waiting';
+      const lastKnown = missingReadings.reason === 'stale' || missingReadings.reason === 'offline';
+      out.push({
+        id: `feed-${device.id}`, deviceId: device.id, section: 'Needs attention',
+        icon: waiting ? 'Timer' : 'Signal', color: '#6B7C8C',
+        title: waiting ? 'Waiting for first readings' : missingReadings.reason === 'missing' ? 'No readings yet' : 'No recent readings',
+        time: waiting ? 'Waiting' : lastKnown ? time : 'No data',
+        description: waiting
+          ? 'This pod is still collecting its first readings. Values appear automatically after pairing.'
+          : lastKnown
+            ? `The last reading was ${time.toLowerCase()}. Values may be out of date.`
+            : 'This pod has not sent any sensor readings yet.',
+      });
+    }
     if (device.tankFull && preferences?.tank !== false) {
       out.push({ id: `tank-${device.id}`, deviceId: device.id, section: 'Needs attention', icon: 'DropOutline', color: '#C7790A',
-        title: 'Water tank full', time: 'Just now',
+        title: 'Water tank full', time,
         description: `Tank is ${device.water ?? 100}% full. Empty it to keep dehumidifying.` });
     }
     if (device.faultCode != null) {
       out.push({ id: `fault-${device.id}`, deviceId: device.id, section: 'Needs attention', icon: 'Risk', color: '#B3261E',
-        title: `Device fault ${device.faultCode}`, time: 'Just now',
+        title: `Device fault ${device.faultCode}`, time,
         description: 'The pod reported a fault code. Check the device before continuing.' });
     }
-    if (device.risk === 'High' && preferences?.mold !== false) {
+    if (device.risk === 'High' && !missingReadings && preferences?.mold !== false) {
       out.push({ id: `mold-${device.id}`, deviceId: device.id, section: 'Needs attention', icon: 'Risk', color: '#B3261E',
-        title: 'Mold risk is high', time: 'Just now',
+        title: 'Mold risk is high', time,
         description: `Risk index ${device.riskPercent ?? '—'} in ${device.room}. Dehumidification is recommended.` });
     }
     if (device.risk === 'Medium' && !device.tankFull && device.faultCode == null && preferences?.mold !== false) {
       out.push({ id: `mold-mid-${device.id}`, deviceId: device.id, section: 'Today', icon: 'Risk', color: '#995700',
-        title: 'Mold risk is moderate', time: 'Just now',
+        title: 'Mold risk is moderate', time,
         description: `Risk index ${device.riskPercent ?? '—'} in ${device.room}. Keep an eye on humidity.` });
     }
-    if (device.on && device.tankFull !== true && device.faultCode == null && device.risk === 'Low') {
+    if (!missingReadings && device.on && device.tankFull !== true && device.faultCode == null && device.risk === 'Low') {
       const temperature = device.temperature != null ? `${Number(device.temperature).toFixed(1)}°C · ` : '';
+      const humidity = device.humidity != null ? `${device.humidity}% RH` : 'Humidity unavailable';
       out.push({ id: `ok-${device.id}`, deviceId: device.id, section: 'Today', icon: 'CheckCircle', color: '#2D9360',
-        title: 'Readings within range', time: 'Just now',
-        description: `${temperature}${device.humidity}% RH, mold risk ${device.risk}.` });
+        title: 'Readings within range', time,
+        description: `${temperature}${humidity}, mold risk ${device.risk}.` });
     }
   }
   return out;
@@ -65,6 +100,11 @@ export default function Notifications({ devices, onViewDevice, onClose, preferen
   const styles = useThemeStyles(baseStyles);
   const [filter, setFilter] = useState('All');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
   function back() {
     if (settingsOpen) setSettingsOpen(false);
     else onClose();
@@ -75,7 +115,12 @@ export default function Notifications({ devices, onViewDevice, onClose, preferen
   }, [settingsOpen, onClose]);
 
   const deviceMap = new Map(devices.map(device => [device.id, device]));
-  const entries = buildEntries(devices, preferences);
+  const entries = buildEntries(devices, preferences, now);
+  const latestReadingAt = devices.reduce((latest, device) => {
+    const at = Date.parse(device.lastReadingAt ?? '');
+    return Number.isFinite(at) && at > latest ? at : latest;
+  }, 0);
+  const updatedLabel = latestReadingAt ? `Updated ${readingTimeLabel(latestReadingAt, now)}` : 'Waiting for readings';
   const available = entries.filter(entry => deviceMap.has(entry.deviceId));
   const attentionCount = new Set(available.filter(entry => entry.section === 'Needs attention').map(entry => entry.deviceId)).size;
   const sections = filter === 'Needs attention' ? ['Needs attention'] :
@@ -109,7 +154,7 @@ export default function Notifications({ devices, onViewDevice, onClose, preferen
               <Label size={11} weight={400} color={secondary}>Your home at a glance</Label>
               <Label size={15} weight={700}>{attentionCount === 0 ? 'Your devices are up to date' :
                 attentionCount === 1 ? '1 device needs attention' : `${attentionCount} devices need attention`}</Label>
-              <Label size={10} weight={400} color={secondary} style={styles.meta}>{devices.length} {devices.length === 1 ? 'pod' : 'pods'} connected · Updated just now</Label>
+              <Label size={10} weight={400} color={secondary} style={styles.meta}>{devices.length} {devices.length === 1 ? 'pod' : 'pods'} paired · {updatedLabel}</Label>
             </View>
           </View>
           {sections.map(section => {
@@ -130,7 +175,7 @@ export default function Notifications({ devices, onViewDevice, onClose, preferen
           })}
           {(filter === 'Needs attention' || available.length === 0) &&
             <Label size={11} weight={400} color={secondary} style={styles.empty}>
-              {attentionCount ? 'You’re up to date on all other alerts.' : 'You’re all caught up.'}
+              {attentionCount ? 'No other alerts.' : 'You’re all caught up.'}
             </Label>}
         </>}
       </ScrollView>

@@ -12,9 +12,10 @@ Express 5 + Prisma 7 API for accounts and sessions. It runs as a plain Node proc
 npm ci
 npx prisma generate          # after any schema change; output is src/generated (gitignored)
 npm run dev                  # tsx watch, reads .env
-npm test                     # auth unit + route tests (84)
+npm test                     # auth, sensor, security, quota, and seed tests
 npm run test:auth:redis      # live Redis OTP test, uses TEST_REDIS_URL
 npm run check:env            # validates every required env var
+# Local Postgres only; requires SEED_EMAIL and SEED_PASSWORD in the environment.
 node scripts/seed-demo.mjs   # creates/updates the demo account (idempotent)
 ```
 
@@ -53,8 +54,8 @@ Runtime code uses `DATABASE_URL` through `@prisma/adapter-pg` (`src/lib/prisma.t
 
 ## Seeding and demo data
 
-- `node scripts/seed-demo.mjs` creates or repairs the demo account and prints its credentials. It only touches that one email and is safe to re-run. Override with `SEED_EMAIL`, `SEED_PASSWORD`, `SEED_NAME`.
-- Devices, readings, weather and analytics are **not in Postgres**. The app keeps them in device storage and generates sample values; the empty state has an **or load demo data** action that fills two pods so every screen has content. When a devices API exists, it replaces that local state, not the schema.
+- `node scripts/seed-demo.mjs` creates or repairs the demo account. It requires `SEED_EMAIL` and `SEED_PASSWORD` (8–128 characters) in the environment, refuses `NODE_ENV=production` and any non-local `DATABASE_URL`, never prints the password, and only touches that one email. `SEED_NAME` overrides the display name. Re-running is safe; point `DATABASE_URL` at a local Postgres, not Neon.
+- Devices, readings, weather and analytics are **not in Postgres**. Device metadata and settings live in app storage per account. Readings come from the server's deterministic simulator at `GET /api/devices/:deviceId/reading` (auth required); weather and multi-day analytics remain labelled sample data in the app. The empty state's **or load demo data** action fills two local pods so every screen has content. A real devices API would replace that local state, not the schema.
 
 ## Rules for agents
 

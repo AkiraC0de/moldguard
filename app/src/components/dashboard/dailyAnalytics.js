@@ -62,16 +62,44 @@ export function localDay(date = new Date()) {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 }
 
+// Shared disclaimer for simulator-backed readings and controls that only change
+// local state. It lives beside the demo-data helpers so every surface uses the
+// same wording and styling.
+export function PreviewNotice({ children, style }) {
+  const styles = useThemeStyles(baseStyles);
+  return <View style={[styles.previewNotice, style]}>
+    <Icon name="Info" size={15} color="#8B5912" />
+    <Label size={10} weight={400} color="#7A4E10" style={styles.previewNoticeText}>{children}</Label>
+  </View>;
+}
+
+// Sample fixtures are demonstration data; they must never read as recorded history.
+function demoSample(sample) {
+  return { ...sample, demo: true };
+}
+
+function zoneFromRisk(riskPercent) {
+  if (!Number.isFinite(riskPercent)) return 0;
+  if (riskPercent > 66) return 2;
+  if (riskPercent > 33) return 1;
+  return 0;
+}
+
+// Only a reading that actually arrived on the selected day can be shown. The app
+// keeps no multi-hour history, so the result is marked as a single-reading view.
 function sampleForDevice(device, date, key, latest, source) {
-  if (date === latest && source[device.id]) return source[device.id];
-  if (key !== 'day' || device.readingsReadyAt > Date.now()) return undefined;
-  const firstReading = device.readingsReadyAt ? new Date(device.readingsReadyAt) : null;
-  if ((firstReading ? localDay(firstReading) : device.pairedDay) !== date) return undefined;
-  const bucket = Math.floor((firstReading ? firstReading.getHours() : device.pairedHour) / 4);
+  if (date === latest && source[device.id]) return demoSample(source[device.id]);
+  if (key !== 'day') return undefined;
+  const readingAt = typeof device.lastReadingAt === 'number' ? device.lastReadingAt : Date.parse(device.lastReadingAt ?? '');
+  if (!Number.isFinite(readingAt) || localDay(new Date(readingAt)) !== date) return undefined;
+  const riskPercent = Number(device.riskPercent);
+  const risk = device.riskPercent != null && Number.isFinite(riskPercent) ? riskPercent : null;
+  const bucket = Math.floor(new Date(readingAt).getHours() / 4);
   return {
-    risk: hours.map((_, index) => index === bucket ? device.riskPercent : null),
+    risk: hours.map((_, index) => index === bucket ? risk : null),
     energy: hours.map((_, index) => index === bucket ? [0, 0, 0] : null),
-    spikes: 0, zone: 0, peak: hours[bucket], sessions: [], auto: 0, manual: 0, clears: [], baseline: 0,
+    spikes: 0, zone: zoneFromRisk(risk), peak: hours[bucket], sessions: [], auto: 0, manual: 0, clears: [], baseline: 0,
+    demo: false, limited: true,
   };
 }
 
@@ -164,7 +192,7 @@ export function AnalyticsPeriod({ period, onPeriod, day, onDay, week, onWeek, mo
               <View style={styles.legendItem}>{key !== 'day' && date === latest && <Label size={9} color="#247B50">Current</Label>}{draft === date && <Icon name="CheckCircle" size={16} color="#247B50" />}</View>
             </Pressable>;
           })}
-          {key === 'day' && <Label size={10} color={muted}>Earlier dates show the full day when readings are available.</Label>}
+          {key === 'day' && <Label size={10} color={muted}>Only the latest reading is stored; earlier hours have no history.</Label>}
           <Pressable accessibilityRole="button" style={styles.apply} onPress={() => { select(draft); setDraft(null); }}>
             <Label size={13} weight={700} color="#FFF">Apply</Label>
           </Pressable>
@@ -240,6 +268,10 @@ export function EnergyOverview({ devices, period, ...dates }) {
   const included = devices.map(device => sampleForDevice(device, dates[key], key, latest, source)).filter(Boolean);
   if (!included.length) return <View style={styles.card}><Label size={15} weight={700}>Energy overview</Label>
     <Label size={11} color={muted}>No readings yet for this {noun}.</Label></View>;
+  const demo = included.some(sample => sample.demo);
+  const limited = !demo && included.every(sample => sample.limited);
+  if (limited) return <View style={styles.card}><Label size={15} weight={700}>Energy overview</Label>
+    <Label size={11} color={muted}>Limited history — energy use is not recorded yet. Only the latest reading is available.</Label></View>;
   const saved = sum(included.map(savings));
   const baseline = sum(included.map(sample => sample.baseline));
   const values = labels.map((_, i) => {
@@ -250,6 +282,7 @@ export function EnergyOverview({ devices, period, ...dates }) {
     <Metric title="Energy overview" value={saved.toFixed(1)} unit="kWh saved" icon="Bolt" energy embedded>
       <Label size={10} color={muted}>All pods, estimated savings</Label>
     </Metric>
+    {demo && <Label size={9} color="#8B5912" style={styles.overviewNote}>Sample analytics — demo data, not live history.</Label>}
     {key !== 'day' && <Label size={11} weight={700} color="#247B50" style={styles.overviewComparison}>
       {Math.round(saved / baseline * 100)}% below baseline
     </Label>}
@@ -267,20 +300,41 @@ export function PodReport({ device, period, renderGrade, ...dates }) {
   const { key, noun, labels, latest, samples: source, savingsMax } = periods[period];
   const data = sampleForDevice(device, dates[key], key, latest, source);
   const daily = key === 'day';
+  const demo = !!data?.demo;
+  const limited = !!data?.limited;
+  const riskValues = data ? data.risk.filter(value => value !== null) : [];
+  const highestRisk = riskValues.length ? Math.max(...riskValues) : null;
   const saved = data ? savings(data) : 0;
   const displayedRuntime = data ? (data.auto + data.manual).toFixed(1) : '';
+  // The "now" marker belongs to the reading, not to the moment the screen rendered.
+  const readingAt = Date.parse(device.lastReadingAt ?? '');
+  const readingOnDay = Number.isFinite(readingAt) && localDay(new Date(readingAt)) === dates.day;
+  const nowFraction = daily && readingOnDay
+    ? ((new Date(readingAt).getHours() * 60 + new Date(readingAt).getMinutes()) / (24 * 60)) * 100
+    : null;
+  const nowLabel = nowFraction === null ? null
+    : 'Now, ' + new Date(readingAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   return <View style={styles.content}>
     <View style={styles.tabs}>{reportTabs.map(item => <Pressable key={item} accessibilityRole="tab"
       accessibilityState={{ selected: tab === item }} aria-selected={tab === item} onPress={() => setTab(item)} style={[styles.tab, tab === item && styles.active]}>
       <Label size={9} weight={700} style={styles.tabText} color={tab === item ? '#FFF' : undefined}>{item}</Label>
     </Pressable>)}</View>
+    {demo && <Label size={9} color="#8B5912" style={styles.historyNote}>Sample analytics — demo data, not live history.</Label>}
+    {limited && <Label size={9} color={muted} style={styles.historyNote}>Limited history — only the latest reading is stored.</Label>}
     {!data ? <View style={styles.card}><Label weight={700}>{tab}</Label><Label size={11} color={muted}>No readings yet for this {noun}.</Label></View>
+      : limited && tab !== 'Mold Risk' ? <View style={styles.card}><Label weight={700}>{tab}</Label>
+        <Label size={11} color={muted}>No history is recorded for this {noun} yet. Only the latest reading is available.</Label></View>
       : !daily && tab !== 'Power Saved' ? <PeriodDetail data={data} tab={tab} labels={labels} noun={noun} renderGrade={renderGrade} />
       : tab === 'Mold Risk' ? <>
-        {renderGrade({ zone: data.zone, summary: 'Humidity crossed 75% ' + data.spikes + ' times today.' })}
+        {renderGrade({ zone: data.zone, summary: demo ? 'Sample data: humidity crossed 75% ' + data.spikes + ' times today.'
+          : limited ? (highestRisk == null ? 'Latest reading has no mold risk value. Full-day history is not recorded.'
+            : 'Latest mold risk index is ' + highestRisk + '%. Full-day history is not recorded.')
+          : 'Humidity crossed 75% ' + data.spikes + ' times today.' })}
         <Chart title="Hourly mold risk index" values={data.risk.map(v => v === null ? null : [v])} max={100} colors={['#248BB2']} percent />
-        <Stats pairs={[['Highest risk', Math.max(...data.risk) + '%'], ['Humidity spikes', data.spikes]]} />
-        <Insight>{device.pairedDay ? 'Showing the first sample reading after setup.' : 'Risk peaked at ' + data.peak + '. Later hours are shown as readings arrive.'}</Insight>
+        <Stats pairs={[['Highest risk', highestRisk == null ? '—' : highestRisk + '%'], ['Humidity spikes', limited ? '—' : data.spikes]]} />
+        <Insight>{demo ? 'Sample analytics for demonstration; these values are not live readings.'
+          : limited ? 'Only the latest reading is stored. Later readings and full-day history are not recorded.'
+          : 'Risk peaked at ' + data.peak + '. Later hours are shown as readings arrive.'}</Insight>
       </> : tab === 'Dehumidifier' ? <>
         <Metric title="Total dehumidifier runtime" value={displayedRuntime} unit="h" icon="Bolt" />
         <View style={styles.card}>
@@ -288,9 +342,9 @@ export function PodReport({ device, period, renderGrade, ...dates }) {
           <View style={styles.timeline}>
             {data.sessions.map(([start, end]) => <View key={start}
               style={[styles.runtime, { left: (start / 24 * 100) + '%', width: ((end - start) / 24 * 100) + '%' }]} />)}
-            {data.sessions.length > 0 && <View style={styles.nowLine} />}
+            {data.sessions.length > 0 && nowFraction !== null && <View style={[styles.nowLine, { left: nowFraction + '%' }]} />}
           </View>
-          {data.sessions.length > 0 && <Label size={9} style={styles.nowLabel} color={muted}>Now, 4:45 PM</Label>}
+          {data.sessions.length > 0 && nowLabel && <Label size={9} style={styles.nowLabel} color={muted}>{nowLabel}</Label>}
           <View style={styles.spread}>{['12 AM', '6 AM', '12 PM', '6 PM', '12 AM'].map((hour, index) => <Label key={index} size={8} color={muted}>{hour}</Label>)}</View>
           <View style={styles.legend}><View style={styles.legendItem}><View style={[styles.dot, styles.runtimeColor]} /><Label size={9} color={muted}>Running</Label></View>
             <View style={styles.legendItem}><View style={[styles.dot, styles.timeline]} /><Label size={9} color={muted}>Idle</Label></View></View>
@@ -377,6 +431,10 @@ const baseStyles = StyleSheet.create({
   dateSelected: { backgroundColor: '#DFF3EA' },
   apply: { minHeight: 44, backgroundColor: ink, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginTop: 9 },
   content: { gap: 9 },
+  previewNotice: { flexDirection: 'row', alignItems: 'flex-start', gap: 7, paddingHorizontal: 11, paddingVertical: 9,
+    borderRadius: 11, borderWidth: 1, borderColor: '#E9C27A', backgroundColor: '#FFF8E8' },
+  previewNoticeText: { flex: 1, lineHeight: 15 },
+  historyNote: { paddingHorizontal: 2 },
   tabs: { flexDirection: 'row', gap: 4 },
   tab: { flex: 1, minHeight: 36, paddingHorizontal: 2, backgroundColor: '#E8F1F6', borderRadius: 9, justifyContent: 'center', alignItems: 'center' },
   tabText: { textAlign: 'center' },
@@ -389,6 +447,7 @@ const baseStyles = StyleSheet.create({
   dailyOverview: { backgroundColor: '#FFF', borderRadius: 15, marginBottom: 9 },
   overviewSection: { paddingHorizontal: 13, paddingTop: 11, gap: 6 },
   overviewComparison: { paddingHorizontal: 13 },
+  overviewNote: { paddingHorizontal: 13 },
   overviewFooter: { paddingHorizontal: 13, paddingBottom: 11 },
   chart: { flexDirection: 'row', paddingBottom: 17, paddingTop: 4, gap: 5 },
   axis: { height: 93, justifyContent: 'space-between', alignItems: 'flex-end' },
@@ -407,7 +466,7 @@ const baseStyles = StyleSheet.create({
   timeline: { height: 19, borderRadius: 5, backgroundColor: '#E5EFF4' },
   runtimeColor: { backgroundColor: '#248BB2' },
   runtime: { position: 'absolute', backgroundColor: '#248BB2', height: '100%', borderRadius: 3 },
-  nowLine: { position: 'absolute', left: '69.8%', top: -4, bottom: -4, width: 1, backgroundColor: ink },
+  nowLine: { position: 'absolute', top: -4, bottom: -4, width: 1, backgroundColor: ink },
   nowLabel: { alignSelf: 'center' },
   event: { minHeight: 44, flexDirection: 'row', gap: 9, alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#D9E7EF' },
 });

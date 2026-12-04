@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import SwipeableSheet from '../components/dashboard/swipeableSheet';
 import { Icon, Label, ink } from '../components/dashboard/ui';
 import { sharedStyles as baseSharedStyles } from '../components/dashboard/sharedStyles';
+import { STALE_AFTER_MS } from '../hooks/useSensorFeed';
 
 const podImage = require('../../assets/moldguard/device.png');
 const slate = '#61778F';
@@ -15,10 +16,35 @@ const zones = [
   { label: 'High', track: '#F07901', text: '#A15108', tint: '#FCE9D5' },
   { label: 'Risk', track: '#A41D1D', text: '#A41D1D', tint: '#F9E4E4' },
 ];
-const reports = {
-  jessica: { online: true, lastActive: '10 mins ago' },
-  nads: { online: false, lastActive: '2 hours ago' },
-};
+function readingTimestamp(value) {
+  return typeof value === 'number' ? value : Date.parse(value ?? '');
+}
+
+function readingAgeLabel(lastReadingAt, now) {
+  const at = readingTimestamp(lastReadingAt);
+  if (!Number.isFinite(at)) return null;
+  const seconds = Math.max(0, Math.round((now - at) / 1000));
+  if (seconds < 5) return 'Just now';
+  if (seconds < 60) return seconds + ' s ago';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return minutes + ' min ago';
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return hours + ' h ago';
+  return new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+// Device state comes from the reading timestamp; there are no fixture reports.
+function deviceReport(device, now = Date.now()) {
+  const readyAt = Number.isFinite(device?.readingsReadyAt) ? device.readingsReadyAt : 0;
+  if (readyAt > now) return { status: 'Waiting', online: false, lastActive: 'First reading pending', hasReading: false };
+  const at = readingTimestamp(device?.lastReadingAt);
+  if (!Number.isFinite(at)) return { status: 'No readings', online: false, lastActive: 'No readings yet', hasReading: false };
+  const lastActive = readingAgeLabel(at, now);
+  return now - at <= STALE_AFTER_MS
+    ? { status: 'Simulated', online: true, lastActive, hasReading: true }
+    : { status: 'Stale', online: false, lastActive, hasReading: true };
+}
+
 const safetyTips = [
   ['Check your indoor readings', 'Use your pod’s humidity and risk readings to decide when extra drying is needed.'],
   ['Limit damp outdoor air', 'Keep rain out. Close windows when outdoor air is wetter than indoor air.'],
@@ -47,8 +73,8 @@ function SafetyTipsSheet({ onClose, onCheckDevices }) {
             </View>
           </View>
           <View style={styles.humidityNote}>
-            <Label size={14} weight={700}>Outdoor humidity is 88%</Label>
-            <Label size={11} color={slate} style={styles.humidityDescription}>Damp outdoor air can raise indoor humidity.</Label>
+            <Label size={14} weight={700}>No live outdoor humidity reading</Label>
+            <Label size={11} color={slate} style={styles.humidityDescription}>This rainy-day advisory is sample guidance, not live weather data.</Label>
             <Label size={10} color={slate}>Outdoor humidity alone does not confirm indoor mold.</Label>
           </View>
           <Label size={16} weight={700} accessibilityRole="header">What you can do today</Label>
@@ -74,9 +100,10 @@ function SafetyTipsSheet({ onClose, onCheckDevices }) {
 
 function AnalyticsDeviceCard({ device, report, onPress }) {
   const styles = useThemeStyles(baseStyles);
-  const status = report.online ? 'Online' : 'Offline';
+  const status = report.status ?? (report.online ? 'Online' : 'Offline');
+  const activity = report.hasReading === false ? report.lastActive : 'Last active: ' + report.lastActive;
   return <Pressable style={[styles.deviceCard, styles.shadow]} accessibilityRole="button"
-    accessibilityLabel={['View analytics for ' + device.name, device.room, status, 'Last active ' + report.lastActive].join(', ')}
+    accessibilityLabel={['View analytics for ' + device.name, device.room, status, activity].join(', ')}
     onPress={onPress}>
     <Image source={podImage} style={styles.pod} resizeMode="contain" accessible={false} />
     <View style={styles.flex}>
@@ -86,7 +113,7 @@ function AnalyticsDeviceCard({ device, report, onPress }) {
         <View style={[styles.statusDot, report.online ? styles.onlineDot : styles.offlineDot]} />
         <Label size={12} weight={400} color={report.online ? '#087F77' : '#696F76'}>{status}</Label>
       </View>
-      <Label size={12} weight={400} style={styles.lastActive}>Last active: {report.lastActive}</Label>
+      <Label size={12} weight={400} style={styles.lastActive}>{activity}</Label>
     </View>
     <View style={styles.cardArrow}><Icon name="ChevronRight" size={18} color="#547B90" /></View>
   </Pressable>;
@@ -97,6 +124,11 @@ export default function Analytics({ devices, onSelect, onAdd, onCheckDevices, on
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [tipsOpen, setTipsOpen] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
   const query = search.trim().toLowerCase();
   const available = devices;
   const visible = available.filter(device => `${device.name} ${device.room}`.toLowerCase().includes(query));
@@ -121,8 +153,8 @@ export default function Analytics({ devices, onSelect, onAdd, onCheckDevices, on
     {!controls.dailyOnly && <View style={[styles.banner, styles.shadow]}>
       <RainIcon />
       <View style={styles.flex}>
-        <Label size={12} weight={700}>High Rainy Season Risk Detected</Label>
-        <Label size={10} weight={400}>Outdoor humidity is 88%. Keep windows closed today to prevent indoor spore accumulation.</Label>
+        <Label size={12} weight={700}>Sample rainy-season advisory</Label>
+        <Label size={10} weight={400}>Live outdoor humidity is not available in this demo. Keep windows closed on wet days to prevent indoor spore accumulation.</Label>
         <Pressable accessibilityRole="button" style={styles.tipsButton} onPress={() => setTipsOpen(true)}>
           <Label size={9}>Learn Safety Tips</Label>
         </Pressable>
@@ -130,9 +162,9 @@ export default function Analytics({ devices, onSelect, onAdd, onCheckDevices, on
     </View>}
     <Label size={12} style={styles.deviceCount}>Devices ({visible.length})</Label>
     <View style={styles.deviceList}>
-      {visible.map(device => <AnalyticsDeviceCard key={device.id} device={device} report={reports[device.id] ?? { online: !!device.signal, lastActive: device.pairedDay ?? 'Unknown' }}
+      {visible.map(device => <AnalyticsDeviceCard key={device.id} device={device} report={deviceReport(device, now)}
         onPress={() => onSelect(device.id)} />)}
-      {visible.length === 0 && <Label size={12} color={slate}>{query ? 'No matching devices.' : 'No device reports yet.'}</Label>}
+      {visible.length === 0 && <Label size={12} color={slate}>{query ? 'No matching devices.' : 'No devices available.'}</Label>}
     </View>
     {tipsOpen && <SafetyTipsSheet onClose={() => setTipsOpen(false)} onCheckDevices={onCheckDevices} />}
   </View>;

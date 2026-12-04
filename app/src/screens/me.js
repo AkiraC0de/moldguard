@@ -2,8 +2,8 @@ import FirstPodGuide from './firstPodGuide';
 import * as ImagePicker from 'expo-image-picker';
 import ProfileAvatar from '../components/dashboard/profileAvatar';
 import ToggleSwitch from '../components/dashboard/toggleSwitch';
-import { TextInput, useThemeStyles, useTheme } from '../components/dashboard/theme';
-import React, { useEffect, useState } from 'react';
+import { TextInput, useReducedMotion, useThemeStyles, useTheme } from '../components/dashboard/theme';
+import React, { useEffect, useRef, useState } from 'react';
 import { Alert, BackHandler, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -12,9 +12,10 @@ import { sharedStyles } from '../components/dashboard/sharedStyles';
 import { QuietHours } from './notificationSettings';
 import MeConnection from './meConnection';
 import LegalDocument from './legalDocument';
+import { changePassword } from '../lib/auth';
 
 const product = require('../../assets/moldguard/device.png');
-const slate = '#637E97';
+const slate = '#526A82';
 const titles = {
   overview: 'Me', profile: 'Profile details', name: 'Name', password: 'Change Password', reset: 'Forgot Password',
   notifications: 'Notification Settings', system: 'System Notifications', quiet: 'Do Not Disturb',
@@ -54,40 +55,41 @@ function Row({ title, icon, subtitle, value, onPress, toggle, onToggle }) {
   const styles = useThemeStyles(baseStyles);
   const dark = useTheme().dark;
   const content = <>
-    {icon && <Icon name={icon} size={17} color={dark ? '#D9E6F0' : ink} />}
+    {icon && <Icon name={icon} size={18} color={dark ? '#D9E6F0' : ink} />}
     <View style={styles.fill}>
-      <Copy size={12}>{title}</Copy>
-      {!!subtitle && <Copy size={10} weight={400} color={slate}>{subtitle}</Copy>}
+      <Copy size={13}>{title}</Copy>
+      {!!subtitle && <Copy size={11} weight={400} color={slate}>{subtitle}</Copy>}
     </View>
-    {!!value && <Copy size={10} color={slate}>{value}</Copy>}
+    {!!value && <Copy size={11} color={slate}>{value}</Copy>}
     {onPress && <Copy size={18} color={slate}>›</Copy>}
     {toggle !== undefined && <ToggleSwitch accessibilityLabel={title} value={toggle} onPress={() => onToggle(!toggle)} />}
   </>;
-  return onPress ? <Pressable accessibilityRole="button" hitSlop={{ top: 4, bottom: 4 }} style={styles.row} onPress={onPress}>{content}</Pressable>
+  return onPress ? <Pressable accessibilityRole="button" hitSlop={{ top: 2, bottom: 2 }} style={styles.row} onPress={onPress}>{content}</Pressable>
     : <View style={styles.row}>{content}</View>;
 }
 
 function Action({ title, onPress, secondary, danger }) {
   const styles = useThemeStyles(baseStyles);
   return <Pressable accessibilityRole="button" style={[styles.button, secondary && styles.secondary, danger && baseStyles.danger]} onPress={onPress}>
-    <Label color={secondary ? ink : '#FFF'} size={12} weight={700}>{title}</Label>
+    <Label color={secondary ? ink : '#FFF'} size={14} weight={700}>{title}</Label>
   </Pressable>;
 }
 
-function Field({ label, value, onChange, password = false, multiline = false }) {
+function Field({ label, value, onChange, password = false, multiline = false, inputRef, returnKeyType, onSubmitEditing }) {
   const styles = useThemeStyles(baseStyles);
   const [visible, setVisible] = useState(false);
   const dark = useTheme().dark;
   return <View style={styles.field}>
-    <Copy size={11}>{label}</Copy>
+    <Copy size={12}>{label}</Copy>
     <View style={[styles.fieldBox, dark && styles.darkGroup]}>
-      <TextInput accessibilityLabel={label} value={value} onChangeText={onChange}
+      <TextInput ref={inputRef} accessibilityLabel={label} value={value} onChangeText={onChange}
         autoCapitalize={password ? 'none' : 'sentences'} autoCorrect={!password}
         secureTextEntry={password && !visible} multiline={multiline}
+        returnKeyType={returnKeyType} onSubmitEditing={onSubmitEditing}
         style={[styles.input, dark && styles.darkInput, multiline && styles.multiline]} />
       {password && <Pressable accessibilityRole="button" accessibilityLabel={`${visible ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
         style={styles.eye} onPress={() => setVisible(!visible)}>
-        <Icon name="Eye" size={17} color={dark ? '#D9E6F0' : ink} />
+        <Icon name="Eye" size={18} color={dark ? '#D9E6F0' : ink} />
       </Pressable>}
     </View>
   </View>;
@@ -95,15 +97,16 @@ function Field({ label, value, onChange, password = false, multiline = false }) 
 
 function Confirmation({ type, onClose, onAccept }) {
   const styles = useThemeStyles(baseStyles);
+  const reduceMotion = useReducedMotion();
   const logout = type === 'logout';
   const remove = type === 'delete';
-  return <Modal transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
+  return <Modal transparent animationType={reduceMotion ? 'none' : 'fade'} statusBarTranslucent onRequestClose={onClose}>
     <View style={styles.dialogBackdrop}>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close confirmation" />
       <View style={styles.dialog} accessibilityViewIsModal>
         <Icon name={logout ? 'Logout' : 'Risk'} size={44} />
-        <Label size={16} weight={700}>{logout ? 'Log Out' : remove ? 'Delete Account' : 'Clear Sensor & Relay Logs'}</Label>
-        <Label size={12} style={styles.center}>{logout ? 'Are you sure you want to log out?' :
+        <Label size={17} weight={700}>{logout ? 'Log Out' : remove ? 'Delete Account' : 'Clear Sensor & Relay Logs'}</Label>
+        <Label size={13} style={styles.center}>{logout ? 'Are you sure you want to log out?' :
           remove ? 'Continue with the demo account deletion request?' : 'Clear the sensor and relay log history in this preview?'}</Label>
         <View style={styles.dialogActions}>
           <View style={styles.fill}><Action secondary={!remove} danger={remove} title={remove ? 'No, Keep It' : 'Cancel'} onPress={onClose} /></View>
@@ -127,11 +130,16 @@ export default function Me({ profile, onProfileChange, avatar, devices, preferen
   }, [connectionRequest, onConnectionRequestHandled]);
   const [name, setName] = useState('');
   const [passwords, setPasswords] = useState(blankPasswords);
+  const [savingPassword, setSavingPassword] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState(null);
   const [checked, setChecked] = useState([]);
   const [message, setMessage] = useState('');
+  const nameFieldRef = useRef(null);
+  const currentPasswordRef = useRef(null);
+  const nextPasswordRef = useRef(null);
+  const confirmPasswordRef = useRef(null);
   const { dark, setDark } = useTheme();
   function open(next) { setFeedback(''); setPage(next); }
   function back() { open(parent[page] ?? 'overview'); }
@@ -167,17 +175,41 @@ export default function Me({ profile, onProfileChange, avatar, devices, preferen
     }
   }
   function updatePreference(key, value) { onPreferencesChange(current => ({ ...current, [key]: value })); }
-  function saveForm() {
+  async function saveForm() {
     if (page === 'name') {
       const clean = name.trim();
-      if (!clean) { setFeedback('Enter a name to continue.'); return; }
+      if (!clean) { setFeedback('Enter a name to continue.'); nameFieldRef.current?.focus(); return; }
       updateProfile('name', clean);
       open('profile');
-    } else if (!passwords.current || passwords.next.length < 8 || passwords.confirm !== passwords.next) {
+      return;
+    }
+    if (savingPassword) return;
+    if (!passwords.current || passwords.next.length < 8 || passwords.confirm !== passwords.next) {
       setFeedback('Enter your current password and matching new passwords of at least 8 characters.');
-    } else {
+      if (!passwords.current) currentPasswordRef.current?.focus();
+      else if (passwords.next.length < 8) nextPasswordRef.current?.focus();
+      else confirmPasswordRef.current?.focus();
+      return;
+    }
+    setSavingPassword(true);
+    setFeedback('');
+    try {
+      await changePassword(passwords.current, passwords.next);
       setPasswords(blankPasswords);
-      setFeedback('Password change preview complete.');
+      setFeedback('Password changed. Please sign in again.');
+      // Web Alert.alert is a no-op, so sign out immediately after the server
+      // revokes every session. Native keeps the alert as a confirmation notice.
+      if (Platform.OS === 'web') {
+        onSignOut?.();
+      } else {
+        Alert.alert('Password changed', 'Sign in again with your new password.', [
+          { text: 'OK', onPress: () => onSignOut?.() },
+        ]);
+      }
+    } catch (error) {
+      setFeedback(error?.message || 'Could not change your password. Please try again.');
+    } finally {
+      setSavingPassword(false);
     }
   }
   function editPassword() { setPasswords(blankPasswords); open('password'); }
@@ -202,7 +234,10 @@ export default function Me({ profile, onProfileChange, avatar, devices, preferen
           <View style={styles.toolbarButton}>
             {isOverview && <View style={styles.toolbarActions}>
             </View>}
-            {form && <Pressable accessibilityRole="button" onPress={saveForm}><Copy size={12}>Save</Copy></Pressable>}
+            {form && <Pressable accessibilityRole="button" accessibilityState={{ busy: savingPassword, disabled: savingPassword }}
+              disabled={savingPassword} onPress={saveForm} style={styles.toolbarSave}>
+              <Copy size={13} weight={600}>{savingPassword ? 'Saving…' : 'Save'}</Copy>
+            </Pressable>}
           </View>
         </View>
         <KeyboardAvoidingView style={sharedStyles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -210,9 +245,9 @@ export default function Me({ profile, onProfileChange, avatar, devices, preferen
             {isOverview && <>
               <Group><View style={styles.profileRow}>
                 <ProfileAvatar name={profile.name} source={avatar} size={48} />
-                <View style={styles.fill}><Copy size={13} weight={700}>{profile.name}</Copy><Copy size={10} color={slate}>{profile.email}</Copy></View>
+                <View style={styles.fill}><Copy size={13} weight={700}>{profile.name}</Copy><Copy size={11} color={slate}>{profile.email}</Copy></View>
               </View></Group>
-              <Copy size={12} style={styles.section}>Other Settings</Copy>
+              <Copy size={11} weight={700} color={slate} style={styles.section}>Other Settings</Copy>
               <Group>
                 <Row title="Profile details" icon="Me" onPress={() => open('profile')} />
                 <Row title="Password" icon="Lock" onPress={editPassword} />
@@ -238,19 +273,32 @@ export default function Me({ profile, onProfileChange, avatar, devices, preferen
                 <Row title="Change Password" icon="Lock" onPress={editPassword} />
               </Group>
             </>}
-            {page === 'name' && <Field label="Name" value={name} onChange={setName} />}
-            {page === 'password' && [['current', 'Current Password'], ['next', 'New Password'], ['confirm', 'Confirm Password']].map(([key, label]) =>
-              <Field key={key} label={label} value={passwords[key]} onChange={value => setPasswords(current => ({ ...current, [key]: value }))} password />)}
+            {page === 'name' && <Field label="Name" value={name} onChange={setName} inputRef={nameFieldRef}
+              returnKeyType="done" onSubmitEditing={saveForm} />}
+            {page === 'password' && <>
+              <Field label="Current Password" value={passwords.current} inputRef={currentPasswordRef} returnKeyType="next"
+                onChange={value => setPasswords(current => ({ ...current, current: value }))} password
+                onSubmitEditing={() => nextPasswordRef.current?.focus()} />
+              <Field label="New Password" value={passwords.next} inputRef={nextPasswordRef} returnKeyType="next"
+                onChange={value => setPasswords(current => ({ ...current, next: value }))} password
+                onSubmitEditing={() => confirmPasswordRef.current?.focus()} />
+              <Field label="Confirm Password" value={passwords.confirm} inputRef={confirmPasswordRef} returnKeyType="done"
+                onChange={value => setPasswords(current => ({ ...current, confirm: value }))} password
+                onSubmitEditing={saveForm} />
+            </>}
+            {form && <View style={styles.feedbackSlot} accessibilityLiveRegion="polite">
+              {!!feedback && <Copy size={12}>{feedback}</Copy>}
+            </View>}
             {page === 'reset' && <>
               <Copy size={12}>Preview a password reset for {profile.email}.</Copy>
               <Action title="Request reset" onPress={() => setFeedback('Password reset preview complete.')} />
             </>}
             {page === 'notifications' && <>
-              <Copy size={11}>System Notifications</Copy>
+              <Copy size={11} weight={700} color={slate} style={styles.section}>System Notifications</Copy>
               <Group><Row title="System" subtitle="Official messages, device sharing, new devices" onPress={() => open('system')} /></Group>
-              <Copy size={11}>Device Notifications</Copy>
+              <Copy size={11} weight={700} color={slate} style={styles.section}>Device Notifications</Copy>
               <Group><Row title="Device" toggle={preferences.push} onToggle={value => updatePreference('push', value)} /></Group>
-              <Copy size={11}>Do not disturb</Copy>
+              <Copy size={11} weight={700} color={slate} style={styles.section}>Do not disturb</Copy>
               <Group><Row title="Do Not Disturb" subtitle={preferences.quiet.enabled ? 'Scheduled quiet hours' : 'None'} onPress={() => open('quiet')} /></Group>
             </>}
             {page === 'system' && [['sharing', 'Device Sharing'], ['firmware', 'Firmware Update'], ['newDevice', 'New Device Found']].map(([key, title]) =>
@@ -266,7 +314,7 @@ export default function Me({ profile, onProfileChange, avatar, devices, preferen
             </>}
             {page === 'about' && <>
               <View style={styles.hero}><Image source={product} style={styles.product} resizeMode="contain" accessible={false} />
-                <Copy size={20} weight={700}>MoldGuard</Copy><Copy size={10} color={slate}>Mobile prototype</Copy></View>
+                <Copy size={20} weight={700}>MoldGuard</Copy><Copy size={11} color={slate}>Mobile prototype</Copy></View>
               <Group>{[['terms', 'Terms of Use'], ['privacy', 'Privacy Policy'], ['licenses', 'Licenses'], ['privacySettings', 'Privacy Settings']].map(([key, title]) =>
                 <Row key={key} title={title} onPress={() => open(key)} />)}</Group>
             </>}
@@ -310,7 +358,7 @@ export default function Me({ profile, onProfileChange, avatar, devices, preferen
                 <Copy size={17}>{checked.includes(reason) ? '☑' : '☐'}</Copy><Copy size={11} style={styles.fill}>{reason}</Copy>
               </Pressable>)}
             </>}
-            {!!feedback && <Copy size={11} accessibilityLiveRegion="polite">{feedback}</Copy>}
+            {!!feedback && !form && <Copy size={12} accessibilityLiveRegion="polite">{feedback}</Copy>}
           </ScrollView>
           <View style={styles.footer}>
             {isOverview && <Action secondary title="Log Out" onPress={() => setSheet('logout')} />}
@@ -344,16 +392,17 @@ export default function Me({ profile, onProfileChange, avatar, devices, preferen
 
 const baseStyles = StyleSheet.create({
   fill: { flex: 1 },
-  toolbar: { alignSelf: 'center', width: '100%', maxWidth: 560, minHeight: 44, paddingHorizontal: 12,
+  toolbar: { alignSelf: 'center', width: '100%', maxWidth: 560, minHeight: 48, paddingHorizontal: 12,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  toolbarButton: { width: 44, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
+  toolbarButton: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  toolbarSave: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
   toolbarActions: { position: 'absolute', right: 0, flexDirection: 'row' },
   compactAction: { width: 32, height: 40, alignItems: 'center', justifyContent: 'center' },
   content: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 8, paddingBottom: 12, gap: 12 },
   group: { backgroundColor: '#FFF', borderRadius: 16, paddingHorizontal: 11, shadowColor: ink, shadowOpacity: 0.17,
     shadowRadius: 2, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
   darkGroup: { backgroundColor: '#30475D', borderColor: '#405A70' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 41, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#CBD9E377' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 48, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#CBD9E377' },
   profileRow: { minHeight: 70, flexDirection: 'row', alignItems: 'center', gap: 10 },
   avatarEdit: { marginBottom: 7 },
   avatarBorder: { borderWidth: 2, borderColor: ink },
@@ -361,22 +410,23 @@ const baseStyles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center', backgroundColor: '#E5F0F8' },
   product: { width: 112, height: 112 },
   hero: { alignItems: 'center', gap: 3, paddingVertical: 15 },
-  section: { marginTop: 3 },
+  section: { marginTop: 5, letterSpacing: 0.4, textTransform: 'uppercase' },
   field: { gap: 4 },
-  fieldBox: { flexDirection: 'row', alignItems: 'center', minHeight: 47, borderRadius: 16, paddingHorizontal: 12, backgroundColor: '#FFF',
+  fieldBox: { flexDirection: 'row', alignItems: 'center', minHeight: 48, borderRadius: 16, paddingHorizontal: 12, backgroundColor: '#FFF',
     borderWidth: 1, borderColor: '#DAE5EE' },
-  input: { flex: 1, paddingVertical: 9, color: ink, fontFamily: 'Poppins_500Medium', fontSize: 12 },
+  input: { flex: 1, minWidth: 0, minHeight: 48, paddingVertical: 9, color: ink, fontFamily: 'Poppins_500Medium', fontSize: 16 },
   darkInput: { color: '#EFF5FA' },
-  multiline: { minHeight: 105, textAlignVertical: 'top' },
-  eye: { padding: 7 },
+  multiline: { minHeight: 105, textAlignVertical: 'top', paddingTop: 12 },
+  eye: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   footer: { alignSelf: 'center', width: '100%', maxWidth: 560, paddingHorizontal: 18, paddingVertical: 7, gap: 7 },
-  button: { backgroundColor: ink, borderRadius: 16, minHeight: 41, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 9 },
+  button: { backgroundColor: ink, borderRadius: 16, minHeight: 48, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 9 },
   secondary: { borderWidth: 1, borderColor: '#AFC1CF', backgroundColor: '#EFF5F9' },
   danger: { backgroundColor: '#2F4157' },
   center: { textAlign: 'center' },
-  link: { textAlign: 'center', textDecorationLine: 'underline', paddingVertical: 10 },
+  link: { textAlign: 'center', textDecorationLine: 'underline', paddingVertical: 10, minHeight: 44 },
   answer: { paddingVertical: 8 },
-  reason: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  reason: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 4 },
+  feedbackSlot: { minHeight: 18, justifyContent: 'center' },
   dialogBackdrop: { ...sharedStyles.alertBackdrop, alignItems: 'center', justifyContent: 'center', padding: 24 },
   dialog: { width: '100%', maxWidth: 345, borderRadius: 19, alignItems: 'center', gap: 12, padding: 19, backgroundColor: '#FFF' },
   dialogActions: { flexDirection: 'row', alignSelf: 'stretch', gap: 8 },

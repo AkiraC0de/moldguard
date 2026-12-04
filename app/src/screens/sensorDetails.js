@@ -9,6 +9,8 @@ import DehumidifierMode from '../components/dashboard/dehumidifierMode';
 import DeviceSettings from './deviceSettings';
 import { sharedStyles as baseSharedStyles } from '../components/dashboard/sharedStyles';
 import SwipeableSheet from '../components/dashboard/swipeableSheet';
+import { PreviewNotice } from '../components/dashboard/dailyAnalytics';
+import { STALE_AFTER_MS } from '../hooks/useSensorFeed';
 
 const sensorPod = require('../../assets/moldguard/device.png');
 
@@ -16,15 +18,35 @@ const tourSteps = [
   ['Risk', 'Mold Risk Index', 'An estimate based on room conditions. A higher score means conditions are more favorable for mold growth.'],
   ['Drop', 'Humidity, temperature, and dew point', 'Humidity tells you how moist the air is. Dew point estimates the temperature at which moisture can start condensing.'],
   ['Waves', 'Dehumidifier controls', 'Use Power to switch dehumidification on or off. Use Mode to choose Eco, Balanced, or a temporary High Power boost.'],
-  ['Power', 'Relay Indicator', 'Open means the relay is stopped. Closed means the relay is running.'],
+  ['Power', 'Relay state (simulated)', 'Preview data reports the relay as open or closed. No physical relay is switched.'],
 ];
 
-const sensorReadings = {
-  jessica: { name: 'Jessica Room Pod', risk: 20, humidity: '45', temperature: '25', dewPoint: '12.4', running: false,
-    note: 'Infiltration warning: High outdoor moisture ingress. Keep windows closed.' },
-  nads: { risk: 40, humidity: '60', temperature: '30.0', dewPoint: '21.0', running: true,
-    note: 'Dehumidifying in progress. Target RH: 50%.' },
-};
+// Magnus–Tetens over water. Returns null when humidity or temperature is missing,
+// or when the air is too dry for a dew point to be defined.
+export function dewPointC(temperatureC, humidityPct) {
+  if (!Number.isFinite(temperatureC) || !Number.isFinite(humidityPct) || humidityPct <= 0) return null;
+  const relativeHumidity = Math.min(100, humidityPct) / 100;
+  const gamma = Math.log(relativeHumidity) + (17.62 * temperatureC) / (243.12 + temperatureC);
+  return (243.12 * gamma) / (17.62 - gamma);
+}
+
+const toNumber = value => (value === null || value === undefined || value === '' ? null : Number(value));
+const finite = value => (Number.isFinite(value) ? value : null);
+
+function readingAgeLabel(lastReadingAt, now) {
+  if (!Number.isFinite(lastReadingAt)) return null;
+  const seconds = Math.max(0, Math.round((now - lastReadingAt) / 1000));
+  if (seconds < 60) return `${seconds} s ago`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  return `${Math.round(minutes / 60)} h ago`;
+}
+
+function ledLabel(led) {
+  if (!led || typeof led !== 'object') return null;
+  const lit = [led.green && 'Green', led.blue && 'Blue', led.yellow && 'Yellow', led.red && 'Red'].filter(Boolean);
+  return lit.length ? lit.join(', ') : 'Off';
+}
 
 function SensorMetric({ title, value, source, icon }) {
   const styles = useThemeStyles(baseStyles);
@@ -43,13 +65,13 @@ export default function SensorDetails({ device, onClose, onToggle, onDeviceChang
   const [confirmOff, setConfirmOff] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
   const [tourStep, setTourStep] = useState(() => device.pairedDay && !device.readingsTourSeen ? 0 : null);
-  const readingsPending = device.readingsReadyAt > Date.now();
+  const [now, setNow] = useState(Date.now);
+  const readingsPending = device.readingsReadyAt > now;
   function closeTour() {
     setTourStep(null);
     onDeviceChange(() => ({ readingsTourSeen: true }));
   }
   const mode = ['Eco', 'Balanced', 'High Power'].includes(device.dehumidifierMode) ? device.dehumidifierMode : 'Balanced';
-  const [now, setNow] = useState(Date.now);
   const remaining = Math.max(0, Math.ceil((device.highPowerUntil - now) / 60000)) || 0;
   useEffect(() => {
     if (!device.highPowerUntil) return;
@@ -57,6 +79,13 @@ export default function SensorDetails({ device, onClose, onToggle, onDeviceChang
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [device.highPowerUntil]);
+  // Keep the "last reading" label and stale flag honest while the screen stays open.
+  useEffect(() => {
+    if (!device.lastReadingAt) return undefined;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, [device.lastReadingAt]);
   function saveMode(next) {
     const appliedAt = Date.now();
     onDeviceChange(current => {
@@ -71,11 +100,26 @@ export default function SensorDetails({ device, onClose, onToggle, onDeviceChang
     setModeOpen(false);
   }
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const reading = sensorReadings[device.id] ?? {
-    risk: device.riskPercent, humidity: String(device.humidity), temperature: device.temperature != null ? Number(device.temperature).toFixed(1) : '25',
-    dewPoint: '14.5', running: false, note: 'Sample readings for the newly added pod.',
-  };
-  const running = device.on && reading.running;
+  const temperature = finite(toNumber(device.temperature));
+  const humidity = finite(toNumber(device.humidity));
+  const tankLevel = finite(toNumber(device.water));
+  const riskIndex = finite(toNumber(device.riskPercent));
+  const dewPoint = dewPointC(temperature, humidity);
+  const faultCode = Number.isInteger(device.faultCode) ? device.faultCode : null;
+  const relay = device.relay && typeof device.relay === 'object' ? device.relay : null;
+  // A pod switched off in the app cannot have a closed relay; do not claim otherwise.
+  const relayRunning = device.on && (relay ? Object.values(relay).some(Boolean) : device.mode === 'Dehumidifying');
+  const leds = ledLabel(device.led);
+  const buzzer = typeof device.buzzer === 'boolean' ? device.buzzer : null;
+  const lastReadingAt = Date.parse(device.lastReadingAt ?? '');
+  const hasReading = Number.isFinite(lastReadingAt);
+  const readingAge = hasReading ? now - lastReadingAt : null;
+  const feedStale = readingAge !== null && readingAge > STALE_AFTER_MS;
+  const statusNote = readingsPending ? 'Sample readings will begin about 10 minutes after pairing in this preview.'
+    : !hasReading ? 'Waiting for the first sample reading.'
+      : `Last reading ${readingAgeLabel(lastReadingAt, now)}${feedStale ? ' · Showing last known values' : ''}`;
+  // Seeds on an existing pod are not a reading; only show numbers once the pod reported.
+  const showValue = !readingsPending && (hasReading || !device.pairedDay);
   const closeConfirmation = () => setConfirmOff(false);
   useEffect(() => {
     if (settingsOpen) return undefined;
@@ -98,7 +142,7 @@ export default function SensorDetails({ device, onClose, onToggle, onDeviceChang
             <Icon name="Back" color="#FFF" size={20} />
           </Pressable>
           <View style={styles.sensorHeading}>
-            <Label size={19} weight={700} color="#FFF" accessibilityRole="header" style={sharedStyles.centerText}>{device.name === 'Jessica’s Room Pod' ? reading.name : device.name}</Label>
+            <Label size={19} weight={700} color="#FFF" accessibilityRole="header" style={sharedStyles.centerText}>{device.name}</Label>
             <Label size={12} color="#EEF4F8" style={sharedStyles.centerText}>{device.room}</Label>
           </View>
           <Pressable style={styles.sensorToolbarButton} accessibilityRole="button" accessibilityLabel="Device settings" onPress={() => setSettingsOpen(true)}>
@@ -108,6 +152,7 @@ export default function SensorDetails({ device, onClose, onToggle, onDeviceChang
         <Image source={sensorPod} resizeMode="contain" style={styles.sensorHero} accessible={false} />
       </SafeAreaView>
       <LinearGradient colors={['#FFFFFF', '#F5F9FC', '#C3D6E3']} locations={[0, 0.34, 1]} style={styles.sensorContent}>
+        <PreviewNotice>Sensor values and relay states are simulated. Power and mode changes stay on this phone and do not reach a physical pod.</PreviewNotice>
         {device.pairedDay && <View style={styles.sensorControlRow}>
           <View style={styles.sensorControlCopy}>
             {readingsPending && <Label weight={600} accessibilityLiveRegion="polite">Collecting first readings</Label>}
@@ -118,44 +163,44 @@ export default function SensorDetails({ device, onClose, onToggle, onDeviceChang
         </View>}
         <LinearGradient surface colors={['#F5F8FA', '#EAF1F5']} style={styles.riskCard}>
           <Label size={12}>Mold Risk Index</Label>
-          <View style={styles.riskMeter} accessible accessibilityLabel={`Mold Risk Index, ${readingsPending ? 'collecting readings' : reading.risk + ' percent, ' + device.risk + ' risk'}`}>
+          <View style={styles.riskMeter} accessible accessibilityLabel={`Mold Risk Index, ${showValue && riskIndex != null ? riskIndex + ' percent, ' + (device.risk ?? 'unknown') + ' risk' : 'waiting for data'}`}>
             <Svg width="100%" height="100%" viewBox="0 0 240 112" accessible={false}>
               <Path d={arc} fill="none" stroke={surface('#FFF')} strokeWidth={16} strokeLinecap="round" />
-              {!readingsPending && <Path d={arc} fill="none" stroke={device.risk === 'Low' ? '#46B4A8' : '#FFC936'}
-                strokeWidth={16} strokeLinecap="round" strokeDasharray={[reading.risk * 2.9, 360]} />}
+              {showValue && riskIndex != null && <Path d={arc} fill="none" stroke={device.risk === 'Low' ? '#46B4A8' : '#FFC936'}
+                strokeWidth={16} strokeLinecap="round" strokeDasharray={[riskIndex * 2.9, 360]} />}
             </Svg>
             <View style={styles.riskMeterText}>
-              <Label size={42} weight={700} style={styles.riskPercent}>{readingsPending ? '—' : reading.risk + '%'}</Label>
-              <Label size={11} weight={400}>{readingsPending ? 'Waiting for data' : device.risk + ' Risk'}</Label>
+              <Label size={42} weight={700} style={styles.riskPercent}>{showValue && riskIndex != null ? riskIndex + '%' : '—'}</Label>
+              <Label size={11} weight={400}>{showValue && riskIndex != null ? (device.risk ?? 'Unknown') + ' Risk' : 'Waiting for data'}</Label>
             </View>
           </View>
         </LinearGradient>
-        <Label size={9} style={styles.sensorNote}>{readingsPending ? 'Readings will appear automatically about 10 minutes after pairing.' : device.pairedDay ? reading.note : '☀ Outdoor 82% RH | Indoor 80% RH | ' + reading.note}</Label>
+        <Label size={9} style={styles.sensorNote}>{statusNote}</Label>
         <View style={styles.sensorPair}>
-          <SensorMetric title="RELATIVE HUMIDITY" value={readingsPending ? '—' : `${reading.humidity}% RH`} source="SHT41 sensor" icon="Drop" />
-          <SensorMetric title="AMBIENT TEMP" value={readingsPending ? '—' : `${reading.temperature}°C`} source="SHT41 sensor" icon="Temperature" />
+          <SensorMetric title="RELATIVE HUMIDITY" value={showValue && humidity != null ? `${Math.round(humidity)}% RH` : '—'} source="Sample feed" icon="Drop" />
+          <SensorMetric title="AMBIENT TEMP" value={showValue && temperature != null ? `${temperature.toFixed(1)}°C` : '—'} source="Sample feed" icon="Temperature" />
         </View>
-        <SensorMetric title="SURFACE DEW POINT" value={readingsPending ? '—' : `${reading.dewPoint}°C`} source="Magnus–Tetens formula" icon="Bolt" />
+        <SensorMetric title="SURFACE DEW POINT" value={showValue && dewPoint != null ? `${dewPoint.toFixed(1)}°C` : '—'} source="Magnus–Tetens formula" icon="Bolt" />
         <View style={styles.sensorPair}>
-          <SensorMetric title="TANK LEVEL" value={readingsPending ? '—' : `${device.water ?? '—'}%`} source={device.tankFull ? 'Tank full' : 'VL53L0X sensor'} icon="Drop" />
-          <SensorMetric title="DEVICE FAULT" value={device.faultCode != null ? `Code ${device.faultCode}` : 'None'} source="Device state" icon="Risk" />
+          <SensorMetric title="TANK LEVEL" value={showValue && tankLevel != null ? `${Math.round(tankLevel)}%` : '—'} source={showValue && device.tankFull === true ? 'Tank full' : 'Sample feed'} icon="Drop" />
+          <SensorMetric title="DEVICE FAULT" value={showValue ? (faultCode != null ? `Code ${faultCode}` : 'None') : '—'} source="Sample feed" icon="Risk" />
         </View>
         <View style={styles.sensorControls}>
           <View style={styles.sensorControlRow}>
             <Icon name="Bolt" size={18} />
             <View style={styles.sensorControlCopy}>
               <Label size={12} weight={600}>Dehumidifier Power</Label>
-              <Label size={8} color={muted}>Direct relay control (Manual mode)</Label>
+              <Label size={8} color={muted}>Preview control · local only</Label>
             </View>
-            <ToggleSwitch value={device.on} accessibilityLabel="Dehumidifier Power"
+            <ToggleSwitch value={device.on} accessibilityLabel="Dehumidifier Power preview control"
               onPress={() => device.on ? setConfirmOff(true) : onToggle()} />
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel={"Dehumidifier mode, " + mode}
+          <Pressable accessibilityRole="button" accessibilityLabel={"Dehumidifier mode preview, " + mode}
             onPress={() => setModeOpen(true)} style={[styles.sensorControlRow, styles.modeRow]}>
             <Icon name="Waves" size={18} />
             <View style={styles.sensorControlCopy}>
               <Label size={12} weight={600}>Dehumidifier Mode</Label>
-              <Label size={8} color={muted}>Choose how your pod manages humidity</Label>
+              <Label size={8} color={muted}>Preview mode · saved on this phone</Label>
               <Label size={8} weight={600} style={styles.modeBadge}>{mode}</Label>
             </View>
             <Icon name="ChevronRight" size={18} color="#637E97" />
@@ -174,11 +219,29 @@ export default function SensorDetails({ device, onClose, onToggle, onDeviceChang
           <View style={styles.sensorControlRow}>
             <Icon name="Power" size={18} color="#279F94" />
             <View style={styles.sensorControlCopy}>
-              <Label size={12} weight={600}>Relay Indicator</Label>
-              <Label size={8} color={muted}>Physical SSR state</Label>
+              <Label size={12} weight={600}>Relay Indicator (simulated)</Label>
+              <Label size={8} color={muted}>Simulated state · no physical SSR</Label>
             </View>
-            <Label size={9} weight={700} color={running ? undefined : '#247B50'} style={[styles.relayBadge, !running && styles.relayStopped]}>
-              {running ? 'CLOSED \u00B7 Running' : 'OPEN \u00B7 Stopped'}
+            <Label size={9} weight={700} color={relayRunning ? undefined : '#247B50'} style={[styles.relayBadge, !relayRunning && styles.relayStopped]}>
+              {relayRunning ? 'CLOSED \u00B7 Running' : 'OPEN \u00B7 Stopped'}
+            </Label>
+          </View>
+          <View style={[styles.sensorControlRow, styles.modeRow]}>
+            <Icon name="Eye" size={18} color="#637E97" />
+            <View style={styles.sensorControlCopy}>
+              <Label size={12} weight={600}>Status LED (simulated)</Label>
+              <Label size={8} color={muted}>Simulated indicator colour</Label>
+            </View>
+            <Label size={9} weight={700}>{showValue && leds ? leds : '—'}</Label>
+          </View>
+          <View style={[styles.sensorControlRow, styles.modeRow]}>
+            <Icon name={buzzer ? 'SoundOn' : 'SoundOff'} size={18} color="#637E97" />
+            <View style={styles.sensorControlCopy}>
+              <Label size={12} weight={600}>Buzzer</Label>
+              <Label size={8} color={muted}>Simulated tank alarm</Label>
+            </View>
+            <Label size={9} weight={700} color={showValue && buzzer ? '#B3261E' : undefined}>
+              {showValue && buzzer != null ? (buzzer ? 'Sounding' : 'Silent') : '—'}
             </Label>
           </View>
         </View>
@@ -210,7 +273,7 @@ export default function SensorDetails({ device, onClose, onToggle, onDeviceChang
             <Icon name="Bolt" size={42} color="#2E83B7" />
           </View>
           <Label size={18} weight={700} style={sharedStyles.centerText} accessibilityRole="header">Turn Off Dehumidifier Power?</Label>
-          <Label size={12} style={sharedStyles.centerText}>Turning off this disables the automatic dehumidifying process in your pod.</Label>
+          <Label size={12} style={sharedStyles.centerText}>Turning this off stops the dehumidifier in this preview. No physical pod is affected.</Label>
           <Pressable style={[styles.confirmButton, styles.cancelButton]} accessibilityRole="button" onPress={closeConfirmation}>
             <Label size={12}>No, Cancel</Label>
           </Pressable>

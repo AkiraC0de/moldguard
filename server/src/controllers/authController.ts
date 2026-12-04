@@ -3,6 +3,7 @@ import { AppError } from "../middleware/errorHandler.js"
 import {
   AccountConflictError,
   InvalidCredentialsError,
+  InvalidCurrentPasswordError,
   type UserService,
 } from "../services/userServices.js"
 import { OtpError } from "../services/auth/otpService.js"
@@ -26,10 +27,16 @@ import { requestPasswordResetOtp, reservePasswordResetRequest, verifyPasswordRes
 import { createPasswordResetTokenService } from "../services/auth/passwordResetTokenService.js"
 import { hashPassword } from "../services/auth/passwordService.js"
 import { redisClient } from "../lib/redis.js"
+import { consumeAuthActionQuota, type AuthQuotaConsumer } from "../lib/rateLimiter.js"
 import { defaultGoogleAccountLinkService } from "../services/auth/googleAccountLinkService.js"
 import { pendingSignupService, type PendingSignupInput } from "../services/auth/pendingSignupService.js"
 import type { PendingSignupService } from "../services/auth/pendingSignupService.js"
 import { profileService, type UserProfile } from "../services/profileService.js"
+
+interface ChangePasswordInput {
+  currentPassword: string
+  newPassword: string
+}
 
 export interface AuthOtpService {
   requestSignupOtp(email: string, ip: string, pendingInput?: PendingSignupInput): Promise<void>
@@ -56,6 +63,7 @@ export interface AuthControllerDependencies {
   linkGoogleAccount?(userId: string, idToken: string, currentPassword: string): Promise<void>
   unlinkGoogleAccount?(userId: string, currentPassword: string): Promise<void>
   getProfile?(userId: string): Promise<UserProfile | null>
+  consumeAuthQuota?: AuthQuotaConsumer
 }
 
 function clientIp(request: Request): string {
@@ -76,6 +84,9 @@ function mapControllerError(error: unknown): unknown {
   if (error instanceof InvalidCredentialsError) {
     return new AppError(401, error.message)
   }
+  if (error instanceof InvalidCurrentPasswordError) {
+    return new AppError(401, error.message)
+  }
   if (error instanceof AuthenticationError) {
     return new AppError(401, "Authentication failed")
   }
@@ -93,10 +104,18 @@ function run<T>(operation: () => Promise<T>, next: NextFunction): void {
 export function createAuthController(dependencies: AuthControllerDependencies) {
   const signupPending = dependencies.pendingSignup ?? pendingSignupService
   const signupHashPassword = dependencies.hashPassword ?? hashPassword
+  const consumeQuota = dependencies.consumeAuthQuota ?? consumeAuthActionQuota
+
+  function assertWithinQuota(action: "signup" | "signup-resend" | "password-reset", request: Request, email: string): Promise<boolean> {
+    return consumeQuota(action, { ip: clientIp(request), email })
+  }
 
   const requestSignup: RequestHandler = (request, response, next) => {
     const input = request.body as SignupRequestInput
     run(async () => {
+      if (!(await assertWithinQuota("signup", request, input.email))) {
+        throw new AppError(429, "Too many requests. Please try again later.")
+      }
       const existingUser = await dependencies.userService.findByEmail(input.email)
       if (existingUser === null) {
         await dependencies.otpService.requestSignupOtp(input.email, clientIp(request), {
@@ -129,6 +148,9 @@ export function createAuthController(dependencies: AuthControllerDependencies) {
   const resendSignup: RequestHandler = (request, response, next) => {
     const input = request.body as SignupResendInput
     run(async () => {
+      if (!(await assertWithinQuota("signup-resend", request, input.email))) {
+        throw new AppError(429, "Too many requests. Please try again later.")
+      }
       const existingUser = await dependencies.userService.findByEmail(input.email)
       if (existingUser === null) {
         await dependencies.otpService.resendSignupOtp(input.email, clientIp(request))
@@ -175,9 +197,22 @@ export function createAuthController(dependencies: AuthControllerDependencies) {
     }, next)
   }
 
+  const changePassword: RequestHandler = (request, response, next) => {
+    const input = request.body as ChangePasswordInput
+    run(async () => {
+      const userId = request.auth?.userId
+      if (!userId) throw new AuthenticationError("Authentication required")
+      await dependencies.userService.changePassword(userId, input.currentPassword, input.newPassword)
+      response.status(200).json({ message: "Password changed. Please sign in again." })
+    }, next)
+  }
+
   const requestPasswordReset: RequestHandler = (request, response, next) => {
     const input = request.body as PasswordResetRequestInput
     run(async () => {
+      if (!(await assertWithinQuota("password-reset", request, input.email))) {
+        throw new AppError(429, "Too many requests. Please try again later.")
+      }
       const user = await dependencies.userService.findByEmail(input.email)
       if (user?.status === "active" && user.emailVerifiedAt !== null) {
         await (dependencies.requestPasswordResetOtp ?? requestPasswordResetOtp)(input.email, clientIp(request))
@@ -247,7 +282,7 @@ export function createAuthController(dependencies: AuthControllerDependencies) {
     }, next)
   }
 
-  return { requestSignup, verifySignup, resendSignup, signin, google, refresh, logout, requestPasswordReset, verifyPasswordReset, savePasswordReset, linkGoogle, unlinkGoogle, me }
+  return { requestSignup, verifySignup, resendSignup, signin, google, refresh, logout, changePassword, requestPasswordReset, verifyPasswordReset, savePasswordReset, linkGoogle, unlinkGoogle, me }
 }
 
 const defaultPasswordResetTokenService = createPasswordResetTokenService({ redis: redisClient })

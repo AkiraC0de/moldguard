@@ -70,7 +70,7 @@ export default function WeatherForecast({ onClose }) {
           <Pressable accessibilityRole="button" accessibilityLabel="Back to Home" hitSlop={8} onPress={onClose} style={styles.back}>
             <Icon name="Back" color="#FFF" size={22} />
           </Pressable>
-          <Label size={10} weight={600} color="#FFF" style={styles.demo}>Sample forecast</Label>
+          <Label size={10} weight={600} color="#FFF" style={styles.demo} accessibilityLabel="Sample forecast. Demo data, not live weather.">Sample forecast</Label>
         </View>
         <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
           <View style={styles.current}>
@@ -78,6 +78,7 @@ export default function WeatherForecast({ onClose }) {
             <Label size={82} weight={400} color="#FFF" style={styles.currentTemperature}>{demoWeather.temperature}°</Label>
             <Label size={19} weight={500} color="#FFF">{demoWeather.condition}</Label>
             <Label size={15} color="#FFF">H: {demoWeather.high}°  L: {demoWeather.low}°</Label>
+            <Label size={11} color="#DCEFFC">Demo data — not live weather</Label>
           </View>
 
           <View style={[styles.panel, dark && styles.darkPanel]}>

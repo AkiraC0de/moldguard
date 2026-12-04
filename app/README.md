@@ -30,6 +30,17 @@ npm run web
 
 Open the URL Expo prints. For the Google redirect to match, run the web build on port 3000: `npx expo start --web --port 3000`.
 
+## Quality checks
+
+Run these before shipping a change:
+
+```sh
+npm run typecheck   # TypeScript, no emit
+npm run lint        # ESLint via eslint-config-expo
+npm test            # Node test runner (tests/*.test.mjs)
+npx expo-doctor     # Expo project health checks
+```
+
 ## Signing in
 
 - **Create an account:** enter a display name, email, and password (8+ characters), accept the terms, then enter the six-digit code sent to that email.
@@ -45,6 +56,12 @@ Pairing, Bluetooth, location, Wi-Fi setup, and sensor readings are still simulat
 - **Android emulator:** Install [Android Studio](https://developer.android.com/studio), start a virtual device, and run `npm run android`.
 - **iOS simulator:** On macOS with Xcode installed, run `npm run ios`.
 - If Expo Go uses a different SDK, use a [development build](https://docs.expo.dev/develop/development-builds/introduction/) for this project.
+
+### Android networking
+
+Release builds no longer allow cleartext HTTP. Point `EXPO_PUBLIC_API_URL` at an HTTPS endpoint when producing a release build. Local development is unaffected: the generated debug and debugOptimized manifests explicitly allow cleartext traffic, so `npm run android` and development builds can still reach `http://<your-computer-LAN-IP>:3001`. The web build runs in the browser and is unaffected.
+
+If you already generated a local `android/` directory before this change, regenerate it once with `npx expo prebuild --platform android --clean` so the release manifest drops the old cleartext setting. The directory is generated and not tracked by Git.
 
 ## Troubleshooting
 

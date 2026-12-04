@@ -7,12 +7,16 @@ import { sharedStyles } from '../components/dashboard/sharedStyles';
 import SwipeableSheet from '../components/dashboard/swipeableSheet';
 import DeviceList from '../components/dashboard/deviceList';
 import WeatherForecast, { demoWeather, todayLabel } from './weatherForecast';
+import { PreviewNotice } from '../components/dashboard/dailyAnalytics';
 
 function Weather({ onPress }) {
   const styles = useThemeStyles(baseStyles);
-  return <Pressable accessibilityRole="button" accessibilityLabel="Open weather forecast" onPress={onPress}>
+  return <Pressable accessibilityRole="button" accessibilityLabel="Open sample weather forecast" onPress={onPress}>
     <LinearGradient surface colors={['#EDF3F7', '#DCE7EE']} style={styles.weather}>
-      <Label size={12} style={styles.weatherDate}>{todayLabel()}</Label>
+      <View style={styles.weatherHeader}>
+        <Label size={12} style={styles.weatherDate}>{todayLabel()}</Label>
+        <Label size={9} weight={600} color="#526A82" style={styles.sampleBadge}>Sample forecast</Label>
+      </View>
       <View style={styles.weatherMain}>
         <View>
           <View style={styles.temperature}>
@@ -57,6 +61,7 @@ export default function Home({ visible, onSelect, onToggle, editIds, ...listProp
 
   return <>
     {editIds === null && <Weather onPress={() => setForecastOpen(true)} />}
+    <PreviewNotice style={styles.previewNotice}>Preview build — device cards show sample readings. Power and mode changes stay on this phone.</PreviewNotice>
     {forecastOpen && <WeatherForecast onClose={() => setForecastOpen(false)} /> }
     <DeviceList {...listProps} visible={visible} editIds={editIds} onSelect={openDevice} onToggle={onToggle} />
     {offlinePod && <Modal transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={dismiss}>
@@ -84,13 +89,16 @@ export default function Home({ visible, onSelect, onToggle, editIds, ...listProp
 }
 
 const baseStyles = StyleSheet.create({
+  previewNotice: { marginHorizontal: 5, marginVertical: 8 },
   warningBackdrop: { justifyContent: 'flex-end', alignItems: 'center' },
   warningSheet: { alignItems: 'center', gap: 9, paddingHorizontal: 22, paddingBottom: 15 },
   warningIcon: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: '#FFF0D5' },
   warningButton: { minHeight: 44, alignSelf: 'stretch', justifyContent: 'center', alignItems: 'center', borderRadius: 12 },
   turnOn: { marginTop: 7, backgroundColor: ink },
   weather: { minHeight: 185, marginHorizontal: 5, borderRadius: 12, paddingHorizontal: 13, paddingTop: 15, paddingBottom: 16, gap: 4 },
-  weatherDate: { paddingLeft: 6 },
+  weatherHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  weatherDate: { paddingLeft: 6, flexShrink: 1 },
+  sampleBadge: { flexShrink: 0, borderRadius: 9, overflow: 'hidden', backgroundColor: '#FFFFFFB3', paddingHorizontal: 7, paddingVertical: 2 },
   weatherMain: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 5 },
   temperature: { flexDirection: 'row', alignItems: 'baseline' },
   temperatureNumber: { lineHeight: 58 },

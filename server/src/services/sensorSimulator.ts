@@ -1,7 +1,19 @@
 // Fake sensor source that speaks the exact payload in moldguard_sensor_data_format.pdf.
-// Deterministic per device id, varies with time, so the app can poll it like real hardware.
+// Deterministic per device id and time, but shaped like a real pod: a slow room cycle
+// moves humidity, temperature and mold risk through the low/moderate/high bands, the
+// tank fills and alarms for a bounded window, and a short fault appears once per cycle.
+// Replacing this file with a hardware-backed provider keeps the route and the app intact.
 
 const TANK_DEPTH_MM = 2000;
+const TAU = Math.PI * 2;
+
+// Demo-speed cycles: long enough to look like a room, short enough to exercise every
+// state during a session. Keep these exported so tests can scan a full cycle.
+export const SIM_CYCLE_MS = 4 * 60 * 60 * 1000;
+export const TANK_CYCLE_MS = 3 * 60 * 60 * 1000;
+export const FAULT_DURATION_MS = 2 * 60 * 1000;
+export const TANK_FULL_PCT = 92;
+export const FAULT_CODES = [12, 21, 34] as const;
 
 export interface SensorReading {
   device_id: string;
@@ -46,39 +58,54 @@ export function tankLevelPct(distanceMm: number, depthMm = TANK_DEPTH_MM): numbe
 
 export function generateReading(deviceId: string, now = Date.now()): SensorReading {
   const seed = hash(deviceId);
-  const phase = (now / 60000) % 60; // slow drift over an hour
-  const wave = Math.sin((phase / 60) * Math.PI * 2 + (seed % 7));
-  const jitter = (Math.sin(now / 9000 + seed) + 1) / 2;
+  const devicePhase = ((seed % 997) / 997) * TAU;
+  const cyclePosition = now % SIM_CYCLE_MS;
 
-  const temperature = clamp(24 + wave * 3 + jitter * 1.5 + (seed % 5) / 3, -40, 125);
-  const humidity = clamp(58 + wave * 12 + jitter * 6 + (seed % 11), 0, 100);
-  const tankDistance = clamp(600 + ((seed % 400) - 200) + jitter * 120, 0, 2000);
+  // Slow room cycle (~4h) plus a 15 minute ripple so consecutive polls still move.
+  const slow = (cyclePosition / SIM_CYCLE_MS) * TAU + devicePhase;
+  const ripple = Math.sin(((now % 900_000) / 900_000) * TAU + (seed % 131));
 
+  const temperature = round(clamp(22.5 + Math.sin(slow) * 3.4 + ripple * 0.6 + (seed % 5) * 0.25, -40, 125));
+  const humidity = round(clamp(64 + Math.sin(slow - 1.15) * 23 + ripple * 3 + (seed % 7), 0, 100));
+
+  // Derive the published risk and actuator state from the published values so the
+  // payload cannot contradict itself (for example 62.0% RH shown as not dehumidifying).
   const riskIndex = Math.round(clamp((humidity - 50) * 1.6 + (temperature - 20) * 0.8 + 10, 0, 100));
-  const level = riskLevel(riskIndex);
+
+  // Condensate fills the tank through its cycle, reads full near the end, then resets
+  // as if the tank was emptied. Level and distance are derived from the same value so
+  // the payload stays internally consistent.
+  const tankCycle = (now + seed * 7919) % TANK_CYCLE_MS;
+  const targetLevel = 6 + (tankCycle / TANK_CYCLE_MS) * 94;
+  const tankDistance = clamp(Math.round(((100 - targetLevel) / 100) * TANK_DEPTH_MM), 0, TANK_DEPTH_MM);
   const tankLevel = tankLevelPct(tankDistance);
-  const tankPresent = true;
-  const tankFull = tankLevel >= 92;
-  const dehumidifying = humidity >= 62;
-  const fault = (seed % 97 === 0) ? 12 : null;
+  const tankFull = tankLevel >= TANK_FULL_PCT;
+
+  // One short fault window per environmental cycle, at a device-specific offset, so a
+  // fault is always transient and different pods fail at different times.
+  const faultStart = seed % (SIM_CYCLE_MS - FAULT_DURATION_MS);
+  const faulted = cyclePosition >= faultStart && cyclePosition < faultStart + FAULT_DURATION_MS;
+  const fault = faulted ? FAULT_CODES[seed % FAULT_CODES.length] : null;
+
   const powerOn = true;
+  const dehumidifying = powerOn && !faulted && humidity >= 62;
 
   return {
     device_id: deviceId,
     timestamp: new Date(now).toISOString(),
-    temperature_c: round(temperature),
-    humidity_pct: round(humidity),
-    tank_distance_mm: Math.round(tankDistance),
-    tank_present: tankPresent,
+    temperature_c: temperature,
+    humidity_pct: humidity,
+    tank_distance_mm: tankDistance,
+    tank_present: true,
     mold_risk_index: riskIndex,
-    mold_risk_level: level,
+    mold_risk_level: riskLevel(riskIndex),
     tank_level_pct: tankLevel,
     tank_full: tankFull,
     power_on: powerOn,
     dehumidifying,
     fault_code: fault,
-    relay: { tec1: dehumidifying, tec2: dehumidifying, fan1: dehumidifying, fan2: powerOn },
-    led: { green: fault === null && !tankFull, blue: dehumidifying, yellow: tankFull, red: fault !== null },
+    relay: { tec1: dehumidifying, tec2: dehumidifying, fan1: dehumidifying, fan2: powerOn && !faulted },
+    led: { green: !faulted && !tankFull, blue: dehumidifying, yellow: tankFull, red: faulted },
     buzzer: tankFull,
   };
 }

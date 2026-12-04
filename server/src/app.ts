@@ -19,7 +19,9 @@ export function createApp(
     credentials: true,
     origin: env.CORS_ORIGIN ?? false,
   }))
-  app.use(rateLimiter)
+  // The general limiter protects authentication routes. Sensor polling has its own
+  // per-user budget inside the sensor router so three pods do not drain this bucket.
+  app.use("/api/auth", rateLimiter)
   app.use(express.json({ limit: "100kb" }))
   app.use(express.urlencoded({ extended: false, limit: "20kb" }))
   app.use(cookieParser())

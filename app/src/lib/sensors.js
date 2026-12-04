@@ -49,7 +49,83 @@ export function normalizeReading(raw) {
   };
 }
 
+// Values produced by a poll. They are useful while the app is open but must not be
+// written to storage: the next poll replaces them, and a persisted copy could be
+// shown as if it were live after a restart.
+export const VOLATILE_DEVICE_KEYS = [
+  'temperature', 'humidity', 'water', 'riskPercent', 'risk',
+  'tankFull', 'tankPresent', 'faultCode', 'relay', 'led', 'buzzer',
+  'mode', 'lastReadingAt',
+  'feedOffline', 'feedFailures', 'feedError',
+];
+
+// The durable half of a device: pairing identity, local controls and settings.
+// Volatile readings and feed health are intentionally dropped.
+export function toPersistedDevice(device) {
+  if (!device || typeof device !== 'object') return device;
+  const persisted = { ...device };
+  for (const key of VOLATILE_DEVICE_KEYS) delete persisted[key];
+  return persisted;
+}
+
+// Adds demo pods without replacing the user's paired devices. Loading demo data
+// again is idempotent: an id that already exists keeps the device the user owns.
+export function mergeDemoDevices(current = [], demoDevices = []) {
+  const ids = new Set(current.map(device => device.id));
+  const additions = [];
+  for (const device of demoDevices) {
+    if (ids.has(device.id)) continue;
+    ids.add(device.id);
+    additions.push(device);
+  }
+  return additions.length ? [...current, ...additions] : current;
+}
+
+// Stable serialization used to decide whether anything user-owned changed. Polling
+// only changes volatile fields, so the string stays identical and no write happens.
+export function serializeAccountState({ devices = [], profile, tourSeen, guideStarted, firstPodId }) {
+  return JSON.stringify({
+    devices: devices.map(toPersistedDevice),
+    profile,
+    tourSeen,
+    guideStarted,
+    firstPodId,
+  });
+}
+
+// Maps a useSensorFeed health entry onto transient device state. A failed poll while
+// the last reading is still fresh is not "offline"; the timestamp-based Live/Stale
+// indicator stays authoritative until the reading actually ages out.
+export function feedHealthPatch(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const ok = entry.ok === true;
+  const failures = Number.isInteger(entry.failures) && entry.failures > 0 ? entry.failures : 0;
+  return {
+    feedOffline: !ok && entry.stale === true,
+    feedFailures: ok ? 0 : failures,
+    feedError: !ok && typeof entry.error === 'string' ? entry.error : null,
+  };
+}
+
+// Why a device's readings cannot be treated as current, or null when they can.
+// `waiting` is the pairing window; `missing` means the pod never reported; `stale`
+// and `offline` mean the last reading must not be shown as live. Notifications use
+// this to add an explicit waiting/no-data entry instead of claiming all is well.
+export function readingAttention(device, now, staleAfterMs) {
+  const readyAt = Number.isFinite(device?.readingsReadyAt) ? device.readingsReadyAt : null;
+  if (readyAt !== null && readyAt > now) return { reason: 'waiting', lastReadingAt: null };
+  const lastReadingAt = typeof device?.lastReadingAt === 'number'
+    ? device.lastReadingAt
+    : Date.parse(device?.lastReadingAt ?? '');
+  if (!Number.isFinite(lastReadingAt)) return { reason: 'missing', lastReadingAt: null };
+  if (device.feedOffline === true) return { reason: 'offline', lastReadingAt };
+  if (now - lastReadingAt > staleAfterMs) return { reason: 'stale', lastReadingAt };
+  return null;
+}
+
 // Only defined fields are returned so a spread never erases local state.
+// power_on is deliberately not mapped: the local switch is the UI authority until a
+// real device-command API exists.
 export function toDevicePatch(reading) {
   if (!reading) return null;
   const patch = {};

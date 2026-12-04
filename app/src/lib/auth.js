@@ -1,5 +1,5 @@
 import { API_URL } from './config';
-import { clearSession, loadSession, saveSession, tokenExpiry } from './session';
+import { clearSession, getSessionGeneration, loadSession, saveSession, tokenExpiry } from './session';
 
 export class AuthError extends Error {
   constructor(message, status) {
@@ -8,6 +8,8 @@ export class AuthError extends Error {
     this.status = status;
   }
 }
+
+export const SESSION_EXPIRED_MESSAGE = 'Your session expired. Please sign in again.';
 
 const FALLBACK_MESSAGE = 'Something went wrong. Please try again.';
 
@@ -63,17 +65,60 @@ async function completeSignIn(tokens) {
 }
 
 let refreshInFlight = null;
+let refreshInFlightGeneration = -1;
 
 async function refreshTokens(session) {
-  if (!refreshInFlight) {
+  if (!session?.refreshToken) throw new AuthError(SESSION_EXPIRED_MESSAGE, 401);
+  const generation = getSessionGeneration();
+  if (!refreshInFlight || refreshInFlightGeneration !== generation) {
+    refreshInFlightGeneration = generation;
     refreshInFlight = request('/refresh', {
       method: 'POST',
       body: { refreshToken: session.refreshToken },
     })
-      .then(tokens => saveSession({ ...withExpiry(tokens), user: session.user }))
-      .finally(() => { refreshInFlight = null; });
+      .then(
+        tokens => {
+          // Sign-out (or any session clear) while the request was in flight
+          // wins: never write the stale session back over the cleared one.
+          if (getSessionGeneration() !== generation) return null;
+          return saveSession({ ...withExpiry(tokens), user: session.user });
+        },
+        error => {
+          if (getSessionGeneration() !== generation) return null;
+          throw error;
+        },
+      )
+      .finally(() => {
+        if (refreshInFlightGeneration === generation) {
+          refreshInFlight = null;
+          refreshInFlightGeneration = -1;
+        }
+      });
   }
   return refreshInFlight;
+}
+
+// A rejected refresh is terminal: drop the persisted session and surface an
+// honest auth failure instead of leaving callers to retry with a dead token.
+export async function failSession() {
+  await clearSession();
+  throw new AuthError(SESSION_EXPIRED_MESSAGE, 401);
+}
+
+// Single entry point for a 401 response: at most one refresh happens (shared by
+// concurrent callers), and a non-stale refresh failure clears the session.
+export async function recoverSessionAfterUnauthorized(session) {
+  if (!session?.refreshToken) return failSession();
+  let refreshed;
+  try {
+    refreshed = await refreshTokens(session);
+  } catch {
+    return failSession();
+  }
+  // The session was cleared while the refresh was in flight; there is nothing
+  // to recover, but do not clear again in case a new session has since landed.
+  if (!refreshed) throw new AuthError(SESSION_EXPIRED_MESSAGE, 401);
+  return refreshed;
 }
 
 export async function signIn(email, password) {
@@ -115,6 +160,19 @@ export async function confirmPasswordReset(resetToken, newPassword) {
   return request('/password-reset/confirm', { method: 'POST', body: { resetToken, newPassword } });
 }
 
+export async function changePassword(currentPassword, newPassword) {
+  const session = await getSession();
+  if (!session?.accessToken) throw new AuthError(SESSION_EXPIRED_MESSAGE, 401);
+  // The route uses 401 for a wrong current password as well as a bad token.
+  // Refreshing on it would retry a credential failure and could sign the user
+  // out, so this call surfaces the server's error directly.
+  return request('/change-password', {
+    method: 'POST',
+    body: { currentPassword, newPassword },
+    token: session.accessToken,
+  });
+}
+
 export async function signOut(session) {
   if (session?.refreshToken) {
     try {
@@ -130,22 +188,34 @@ export async function getSession() {
   let session = await loadSession();
   if (!session?.accessToken) return null;
   if (session.expiresAt - Date.now() < 60_000) {
-    try { session = await refreshTokens(session); } catch { return null; }
-  }
-  return session;
-}
-
-export async function restoreSession() {
-  let session = await loadSession();
-  if (!session?.accessToken || !session?.refreshToken) return null;
-
-  if (session.expiresAt - Date.now() < 60_000) {
+    if (!session.refreshToken) return failSession();
     try {
       session = await refreshTokens(session);
     } catch {
       await clearSession();
       return null;
     }
+    if (!session) return null;
+  }
+  return session;
+}
+
+export async function restoreSession() {
+  let session = await loadSession();
+  if (!session?.accessToken) return null;
+
+  if (session.expiresAt - Date.now() < 60_000) {
+    if (!session.refreshToken) {
+      await clearSession();
+      return null;
+    }
+    try {
+      session = await refreshTokens(session);
+    } catch {
+      await clearSession();
+      return null;
+    }
+    if (!session) return null;
   }
 
   try {
@@ -155,8 +225,14 @@ export async function restoreSession() {
     if (error.status !== 401) return session.user ? session : null;
   }
 
+  if (!session.refreshToken) {
+    await clearSession();
+    return null;
+  }
+
   try {
     session = await refreshTokens(session);
+    if (!session) return null;
     const profile = await fetchProfile(session.accessToken);
     return saveSession({ ...session, user: profile });
   } catch {

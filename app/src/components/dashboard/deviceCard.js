@@ -1,12 +1,23 @@
 import { useTheme, useThemeStyles, LinearGradient } from './theme';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon, Label, ink, muted } from './ui';
 import ToggleSwitch from './toggleSwitch';
+import { STALE_AFTER_MS } from '../../hooks/useSensorFeed';
 
 const pod = require('../../../assets/moldguard/home-pod.png');
 const podOff = require('../../../assets/moldguard/home-pod-off.png');
 const compactPod = require('../../../assets/moldguard/device-card-icon.png');
+
+// Feed connectivity is derived from the reading timestamp, never from the power switch.
+// Readings come from the simulator, so the fresh state is labelled Simulated, not Live:
+// the card must never claim live hardware telemetry.
+export function feedStatus(device, now = Date.now()) {
+  const lastReadingAt = Date.parse(device?.lastReadingAt ?? '');
+  if (!Number.isFinite(lastReadingAt)) return { label: 'No data', color: '#6B7C8C' };
+  if (now - lastReadingAt <= STALE_AFTER_MS) return { label: 'Simulated', color: '#459639' };
+  return { label: 'Stale', color: '#995700' };
+}
 
 function Metric({ title, value, color, icon, small }) {
   const styles = useThemeStyles(baseStyles);
@@ -23,12 +34,36 @@ function Metric({ title, value, color, icon, small }) {
 export default function DeviceCard({ device, onToggle, compact, onDetails, onManage, editing, checked, showFavorite }) {
   const styles = useThemeStyles(baseStyles);
   const { dark } = useTheme();
-  const readingsPending = device.readingsReadyAt > Date.now();
-  const riskColor = { Low: '#237A2A', Medium: '#995700', High: '#B3261E' }[device.risk] ?? '#237A2A';
-  const mode = device.on ? device.mode : 'Off';
-  const modeColor = !device.on ? muted : device.mode === 'Standby' ? '#008C7E' : '#245DDE';
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!device.lastReadingAt) return undefined;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, [device.lastReadingAt]);
+  // Readiness is a one-shot deadline. A card mounted while the pod is still
+  // collecting must stop saying Waiting when the deadline passes, even if no
+  // reading arrived (in which case the interval above is not running).
+  useEffect(() => {
+    if (!Number.isFinite(device.readingsReadyAt)) return undefined;
+    const remaining = device.readingsReadyAt - Date.now();
+    if (remaining <= 0) {
+      const timer = setTimeout(() => setNow(Date.now()), 0);
+      return () => clearTimeout(timer);
+    }
+    const timer = setTimeout(() => setNow(Date.now()), remaining);
+    return () => clearTimeout(timer);
+  }, [device.readingsReadyAt]);
+  const readingsPending = device.readingsReadyAt > now;
+  const feed = feedStatus(device, now);
+  const connection = readingsPending ? { label: 'Waiting', color: '#6B7C8C' } : feed;
+  const riskColor = { Low: '#237A2A', Medium: '#995700', High: '#B3261E' }[device.risk] ?? '#6B7C8C';
+  // A cold start drops volatile readings. Show an em dash rather than the string
+  // "undefined" until the next poll repopulates the card.
+  const mode = device.on ? (device.mode ?? '—') : 'Off';
+  const modeColor = !device.on ? muted : device.mode === 'Standby' ? '#008C7E' : device.mode ? '#245DDE' : '#6B7C8C';
   const powerLabel = `${device.name} power`;
-  const cardLabel = editing ? device.name : `Open ${device.name} details${device.on ? '' : ', off'}`;
+  const cardLabel = editing ? device.name : `Open ${device.name} details${device.on ? '' : ', off'}, ${connection.label.toLowerCase()}`;
   const cardActions = {
     onPress: onDetails,
     onLongPress: () => { if (!editing) onManage(); },
@@ -66,7 +101,7 @@ export default function DeviceCard({ device, onToggle, compact, onDetails, onMan
       </View>
       {title}
       {room}
-      <Label size={9} style={styles.compactStatus}>{readingsPending ? 'Collecting readings' : device.on ? 'On' : 'Off'}</Label>
+      <Label size={9} style={styles.compactStatus}>{readingsPending ? 'Collecting readings' : `${device.on ? 'On' : 'Off'} · ${connection.label}`}</Label>
     </Pressable>
     {editing ? selection : <ToggleSwitch value={device.on} accessibilityLabel={powerLabel} onPress={onToggle} style={styles.compactPower} />}
   </View>;
@@ -87,9 +122,9 @@ export default function DeviceCard({ device, onToggle, compact, onDetails, onMan
     <View pointerEvents="none" style={styles.deviceBottom}>
       {device.on && <Label size={10} color={muted} style={styles.mode}>Current Mode: <Label size={10} weight={700} color={modeColor}>{mode}</Label>{device.temperature != null ? ` · ${Number(device.temperature).toFixed(1)}°C` : ''}</Label>}
       <View style={styles.metrics}>
-        <Metric title="RH" small value={readingsPending ? '—' : device.on ? `${device.humidity}%` : null} icon="Drop" />
-        <Metric title="Connection" value={device.on ? "Online" : "Offline"} color={device.on ? "#459639" : "#C93429"} icon="connection" />
-        <Metric title="Mold Risk" value={readingsPending ? '—' : device.on ? device.risk : null} color={riskColor} icon="Risk" />
+        <Metric title="RH" small value={readingsPending ? '—' : device.on ? (device.humidity != null ? `${device.humidity}%` : '—') : null} icon="Drop" />
+        <Metric title="Feed" value={connection.label} color={connection.color} icon="connection" />
+        <Metric title="Mold Risk" value={readingsPending ? '—' : device.on ? (device.risk ?? '—') : null} color={riskColor} icon="Risk" />
       </View>
     </View>
     {selection}

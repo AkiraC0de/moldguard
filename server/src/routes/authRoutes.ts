@@ -1,4 +1,5 @@
 import express, { type RequestHandler } from "express"
+import { z } from "zod"
 import { createAuthController, type AuthControllerDependencies } from "../controllers/authController.js"
 import { createOtpService } from "../services/auth/otpService.js"
 import { createSession } from "../services/auth/sessionService.js"
@@ -24,6 +25,18 @@ import { authenticate } from "../middleware/authenticate.js"
 import { pendingSignupService } from "../services/auth/pendingSignupService.js"
 
 const defaultOtpService = createOtpService({ pendingSignup: pendingSignupService })
+
+// Kept local to the route module: the shared validation barrel is owned by the
+// existing auth schemas. Strict parsing still applies, and passwords are never
+// trimmed or normalized.
+const changePasswordSchema = z.strictObject({
+  currentPassword: z.string()
+    .min(8, { error: "Current password must be at least 8 characters" })
+    .max(128, { error: "Current password is too long" }),
+  newPassword: z.string()
+    .min(8, { error: "Password must be at least 8 characters" })
+    .max(128, { error: "Password is too long" }),
+})
 
 export interface AuthRouterDependencies extends AuthControllerDependencies {
   signinRateLimiter: RequestHandler
@@ -58,6 +71,7 @@ export function createAuthRouter(dependencies: AuthRouterDependencies = createDe
   router.post("/google", validateBody(googleSchema), controller.google)
   router.post("/refresh", validateBody(refreshSchema), controller.refresh)
   router.post("/logout", validateBody(logoutSchema), controller.logout)
+  router.post("/change-password", validateBody(changePasswordSchema), authenticate, controller.changePassword)
   router.post("/password-reset/request", validateBody(passwordResetRequestSchema), controller.requestPasswordReset)
   router.post("/password-reset/verify", validateBody(passwordResetConfirmSchema), controller.verifyPasswordReset)
   router.post("/password-reset/confirm", validateBody(passwordResetSaveSchema), controller.savePasswordReset)

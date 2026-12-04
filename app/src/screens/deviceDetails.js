@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { Icon, Label, ink, muted } from '../components/dashboard/ui';
 import AlertSettings from '../components/dashboard/alertSettings';
+import { PreviewNotice } from '../components/dashboard/dailyAnalytics';
 import { sharedStyles } from '../components/dashboard/sharedStyles';
 
 const pod = require('../../assets/moldguard/home-pod.png');
@@ -114,8 +115,9 @@ export default function DeviceDetails({ device, onClose, onToggle, onAlertChange
         </Pressable>
         <Label size={20} weight={700} accessibilityRole="header">{device.name}</Label>
         <Label size={12}>{device.room}</Label>
+        <PreviewNotice style={styles.detailNotice}>Preview build — readings come from a sample feed. Power controls stay on this phone and do not reach a physical pod.</PreviewNotice>
         <View style={styles.detailActions}>
-          <View style={styles.detailAction} accessible accessibilityLabel={`Wi-Fi signal: ${wifi.label}, ${device.signal} of 3 bars`}>
+          <View style={styles.detailAction} accessible accessibilityLabel={`Sample signal indicator: ${wifi.label}, ${device.signal} of 3 bars. Not a live Wi-Fi reading.`}>
             <WifiIcon signal={device.signal} />
           </View>
           <Pressable style={styles.detailAction} accessibilityRole="button" accessibilityLabel="Set Mold Risk Alerts" onPress={() => setAlertsOpen(true)}>
@@ -145,6 +147,7 @@ export default function DeviceDetails({ device, onClose, onToggle, onAlertChange
           <View style={styles.detailPowerArea}>
             <PodPowerSlider on={device.on} name={device.name} onToggle={onToggle} />
             <Label size={11} weight={700}>{device.on ? 'TURN OFF' : 'TURN ON'}</Label>
+            <Label size={9} color={muted}>Local preview only — no pod is switched.</Label>
           </View>
         </View>
       </ScrollView>
@@ -163,6 +166,7 @@ const baseStyles = StyleSheet.create({
   details: { flex: 1, backgroundColor: '#FCFDFE' },
   detailContent: { flexGrow: 1, alignItems: 'center', paddingTop: 26 },
   detailBack: { position: 'absolute', top: 8, left: 12, width: 44, height: 44, alignItems: 'center', justifyContent: 'center', zIndex: 1 },
+  detailNotice: { alignSelf: 'stretch', marginHorizontal: 22, marginTop: 10 },
   detailActions: { flexDirection: 'row', gap: 9, marginTop: 10, zIndex: 1 },
   detailAction: { width: 47, height: 45, borderRadius: 10, borderWidth: 1, borderColor: '#E5ECF0',
     backgroundColor: '#FFF', alignItems: 'center', justifyContent: 'center', elevation: 2 },

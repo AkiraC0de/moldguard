@@ -8,9 +8,11 @@
   "scripts": {
     "dev": "tsx watch --env-file=.env ./src/index.ts",
     "build": "tsc",
-    "test": "npm run test:auth && npm run test:sensors",
+    "test": "npm run test:auth && npm run test:sensors && npm run test:security && npm run test:seed",
     "test:auth": "tsx --test src/middleware/authenticate.test.ts src/services/userServices.test.ts src/services/auth/passwordResetTokenService.test.ts src/services/auth/authEmailTemplates.test.ts src/services/auth/googleAccountLinkService.test.ts src/services/auth/pendingSignupService.test.ts src/services/auth/authPrimitives.test.ts src/services/auth/sessionService.test.ts src/services/auth/otpService.test.ts src/services/auth/googleAuthService.test.ts src/routes/authRoutes.test.ts",
     "test:auth:redis": "tsx --env-file=.env --test src/services/auth/otpService.redis.test.ts",
+    "test:security": "tsx --test src/lib/rateLimiter.test.ts src/controllers/authController.quota.test.ts",
+    "test:seed": "node --test scripts/seed-demo.test.mjs",
     "check:env": "tsx ./scripts/check-env-validation.ts",
     "prisma:generate": "prisma generate",
     "start": "node ./dist/index.js",
