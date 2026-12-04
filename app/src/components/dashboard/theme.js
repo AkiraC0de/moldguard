@@ -1,10 +1,26 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { StatusBar as NativeStatusBar, TextInput as NativeTextInput } from 'react-native';
+import { AccessibilityInfo, StatusBar as NativeStatusBar, TextInput as NativeTextInput } from 'react-native';
 import { LinearGradient as ExpoGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const preferenceKey = 'moldguard.darkMode';
 const Theme = createContext({ dark: false, setDark: () => {} });
+
+// Shared layout and type tokens keep tablet widths and touch targets consistent.
+export const layout = {
+  maxContentWidth: 560,
+  maxFormWidth: 420,
+  minTouch: 44,
+  gutter: 18,
+};
+
+export const typeScale = {
+  caption: 11,
+  body: 13,
+  title: 16,
+  display: 22,
+};
+
 
 export function ThemeProvider({ children }) {
   const [preference, setPreference] = useState(null);
@@ -30,6 +46,20 @@ export function ThemeProvider({ children }) {
 
 export function useTheme() {
   return useContext(Theme);
+}
+
+// Modal transitions should not animate for people who ask for reduced motion.
+export function useReducedMotion() {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    let active = true;
+    AccessibilityInfo.isReduceMotionEnabled().then(value => { if (active) setReduced(value); }).catch(() => {});
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', value => {
+      if (active) setReduced(value);
+    });
+    return () => { active = false; subscription?.remove?.(); };
+  }, []);
+  return reduced;
 }
 
 const darkColors = {

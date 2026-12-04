@@ -66,7 +66,16 @@ function registerShutdown(server: Awaited<ReturnType<typeof listen>>) {
 }
 
 async function start() {
-  await prisma.$queryRaw`SELECT 1`
+  // Neon suspends idle databases; the first connection can time out.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await prisma.$queryRaw`SELECT 1`
+      break
+    } catch (error) {
+      if (attempt >= 5) throw error
+      await new Promise(resolve => setTimeout(resolve, 2000))
+    }
+  }
   await redisClient.connect()
   await redisClient.ping()
 

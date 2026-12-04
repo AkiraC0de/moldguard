@@ -1,9 +1,9 @@
 import ProfileAvatar from '../components/dashboard/profileAvatar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import FirstPodGuide, { FirstPodTour } from '../screens/firstPodGuide';
-import { localDay, sampleDay, sampleWeek, sampleMonth } from '../components/dashboard/dailyAnalytics';
+import { localDay, sampleWeek, sampleMonth } from '../components/dashboard/dailyAnalytics';
 import { useThemeStyles, LinearGradient, StatusBar, ThemeProvider } from '../components/dashboard/theme';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Icon, Label } from '../components/dashboard/ui';
@@ -19,12 +19,8 @@ import Notifications from '../screens/notifications';
 import { useNotificationPreferences } from '../screens/notificationSettings';
 import BottomNavBar from './BottomNavBar';
 import { DeviceEditToolbar } from '../components/dashboard/deviceList';
-
-const profilePhoto = require('../../assets/moldguard/hayley-profile.jpg');
-const initialDevices = [
-  { id: 'jessica', name: 'Jessica’s Room Pod', room: 'Bedroom', humidity: 68, water: 38, riskPercent: 26, risk: 'Low', signal: 3, mode: 'Standby', on: true, favorite: true },
-  { id: 'nads', name: 'Nads Room Pod', room: 'Bedroom', humidity: 80, water: 58, riskPercent: 61, risk: 'Medium', signal: 2, mode: 'Dehumidifying', on: true, favorite: true },
-];
+import { useSensorFeed } from '../hooks/useSensorFeed';
+import { feedHealthPatch, mergeDemoDevices, serializeAccountState, toDevicePatch, toPersistedDevice } from '../lib/sensors';
 
 export default function MainTabs({ account, onSignOut }) {
   const storageKey = 'moldguard.account.' + account.email;
@@ -45,23 +41,69 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
   const [tab, setTab] = useState('Home');
   const [period, onPeriod] = useState('24 Hours');
   const today = localDay();
-  const [day, onDay] = useState(account.seeded ? sampleDay : today);
+  const [day, onDay] = useState(today);
   const [week, onWeek] = useState(sampleWeek);
   const [month, onMonth] = useState(sampleMonth);
   const [filter, setFilter] = useState('Favorites');
   const [devices, setDevices] = useState(() =>
-    (saved?.devices ?? (account.seeded ? initialDevices : [])).map(device =>
-      device.room === 'Bedroom' ? device : { ...device, room: 'Bedroom' }));
-  const analyticsControls = { period, onPeriod, day, onDay, week, onWeek, month, onMonth, dailyOnly: !account.seeded, today,
+    (Array.isArray(saved?.devices) ? saved.devices.map(toPersistedDevice) : []));
+
+  // Feed health is transient. The card's Simulated/Stale label still comes from
+  // lastReadingAt, so a transient failure never hides fresh data or the power state.
+  const onFeedHealth = useCallback((id, entry) => {
+    const patch = feedHealthPatch(entry);
+    if (!patch) return;
+    setDevices(current => {
+      const index = current.findIndex(device => device.id === id);
+      if (index === -1) return current;
+      const device = current[index];
+      if (device.feedOffline === patch.feedOffline
+        && device.feedFailures === patch.feedFailures
+        && device.feedError === patch.feedError) return current;
+      const next = current.slice();
+      next[index] = { ...device, ...patch };
+      return next;
+    });
+  }, []);
+
+  useSensorFeed(devices, (id, reading) => {
+    const patch = toDevicePatch(reading);
+    if (!patch) return;
+    setDevices(current => current.map(device => (
+      device.id === id ? { ...device, ...patch, readingsReadyAt: undefined } : device
+    )));
+  }, 6000, onFeedHealth);
+  const analyticsControls = { period, onPeriod, day, onDay, week, onWeek, month, onMonth, dailyOnly: true, today,
     hasNewPods: devices.some(device => device.readingsReadyAt) };
-  const [, refreshReadings] = useState(0);
-  const clock = Date.now();
-  const nextReading = Math.min(...devices.map(device => device.readingsReadyAt).filter(time => time > clock));
+  // Readiness is a deadline, not a permanent flag: clear it once it has passed so
+  // cards and details stop waiting even when the pod never sends a reading.
   useEffect(() => {
-    if (!Number.isFinite(nextReading)) return;
-    const timer = setTimeout(() => refreshReadings(count => count + 1), Math.max(0, nextReading - Date.now()));
+    const now = Date.now();
+    const overdue = devices.some(device => Number.isFinite(device.readingsReadyAt) && device.readingsReadyAt <= now);
+    if (overdue) {
+      const timer = setTimeout(() => {
+        setDevices(current => current.map(device => (
+          Number.isFinite(device.readingsReadyAt) && device.readingsReadyAt <= now
+            ? { ...device, readingsReadyAt: undefined }
+            : device
+        )));
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+    const next = Math.min(...devices
+      .map(device => device.readingsReadyAt)
+      .filter(time => Number.isFinite(time) && time > now));
+    if (!Number.isFinite(next)) return undefined;
+    const timer = setTimeout(() => {
+      const endedAt = Date.now();
+      setDevices(current => current.map(device => (
+        Number.isFinite(device.readingsReadyAt) && device.readingsReadyAt <= endedAt
+          ? { ...device, readingsReadyAt: undefined }
+          : device
+      )));
+    }, Math.max(0, next - now));
     return () => clearTimeout(timer);
-  }, [nextReading]);
+  }, [devices]);
   const [editIds, setEditIds] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -69,10 +111,10 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
   const [pairingOpen, setPairingOpen] = useState(false);
   const [connectionRequest, setConnectionRequest] = useState(false);
   const [profile, setProfile] = useState(() => saved?.profile ?? { name: account.name, email: account.email, mode: 'online' });
-  const [tourSeen, setTourSeen] = useState(saved?.tourSeen ?? account.seeded);
-  const [guideStarted, setGuideStarted] = useState(saved?.guideStarted ?? account.seeded);
+  const [tourSeen, setTourSeen] = useState(saved?.tourSeen ?? false);
+  const [guideStarted, setGuideStarted] = useState(saved?.guideStarted ?? false);
   const [guideOpen, setGuideOpen] = useState(false);
-  const [firstPodId, setFirstPodId] = useState(saved?.firstPodId ?? saved?.devices?.find(device => device.pairedDay)?.id);
+  const [firstPodId, setFirstPodId] = useState(saved?.firstPodId ?? devices.find(device => device.pairedDay)?.id);
   const [tourAnchor, setTourAnchor] = useState(null);
   const dashboardRef = useRef(null);
   const addButtonRef = useRef(null);
@@ -98,9 +140,13 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
     }
   }
   const [notificationPreferences, setNotificationPreferences] = useNotificationPreferences(account.email);
+  const accountState = useMemo(
+    () => serializeAccountState({ devices, profile, tourSeen, guideStarted, firstPodId }),
+    [devices, profile, tourSeen, guideStarted, firstPodId],
+  );
   useEffect(() => {
-    AsyncStorage.setItem(storageKey, JSON.stringify({ devices, profile, tourSeen, guideStarted, firstPodId })).catch(() => {});
-  }, [storageKey, devices, profile, tourSeen, guideStarted, firstPodId]);
+    AsyncStorage.setItem(storageKey, accountState).catch(() => {});
+  }, [storageKey, accountState]);
   const bluetoothMode = profile.mode === 'bluetooth';
   const activeDevices = bluetoothMode ? devices.filter(device => device.id === profile.pairedPod).slice(0, 1) : devices;
   const selected = activeDevices.find(device => device.id === selectedId);
@@ -136,6 +182,7 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
 
   function selectTab(next) {
     setTab(next);
+    if (showTour) setTourSeen(true);
     if (next === 'Home' || next === 'Devices') setFilter('Favorites');
   }
 
@@ -183,6 +230,20 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
     }
     setPairingOpen(true);
   }
+
+  function loadDemoData() {
+    const now = new Date();
+    const stamp = { pairedDay: localDay(now), pairedHour: now.getHours(), readingsReadyAt: now.getTime() };
+    const demoDevices = [
+      { id: 'demo-pod-living', name: 'Living Room Pod', room: 'Living Room', ...stamp, humidity: 58, water: 41, riskPercent: 22, risk: 'Low', signal: 3, mode: 'Standby', on: true, favorite: true },
+      { id: 'demo-pod-bedroom', name: 'Bedroom Pod', room: 'Bedroom', ...stamp, humidity: 72, water: 18, riskPercent: 68, risk: 'High', signal: 2, mode: 'Dehumidifying', on: true, favorite: true },
+    ];
+    // Demo data is additive: a paired pod is never replaced, and loading twice
+    // cannot create duplicate ids.
+    setDevices(current => mergeDemoDevices(current, demoDevices));
+    setTourSeen(true);
+    setFilter('Favorites');
+  }
   if (pairingOpen) return <Pairing onClose={() => setPairingOpen(false)} onComplete={({ name }) => {
     const pairedAt = new Date();
     const readingsReadyAt = pairedAt.getTime() + 10 * 60 * 1000;
@@ -193,7 +254,7 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
     }]);
     if (bluetoothMode) setProfile(current => ({ ...current, pairedPod: id }));
     setTourSeen(true);
-    if (!account.seeded && !firstPodId) setFirstPodId(id);
+    if (!firstPodId) setFirstPodId(id);
     setPairingOpen(false);
     setTab('Devices');
     setFilter('All Devices');
@@ -212,7 +273,7 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
   if (notificationsOpen) return <Notifications devices={activeDevices} onViewDevice={openDevice}
     onClose={() => setNotificationsOpen(false)} preferences={notificationPreferences}
     onPreferencesChange={setNotificationPreferences} updatesRead={updatesRead} onMarkRead={() => setUpdatesRead(true)} />;
-  const avatar = profile.photoUri ? { uri: profile.photoUri } : account.seeded ? profilePhoto : undefined;
+  const avatar = profile.photoUri ? { uri: profile.photoUri } : undefined;
   if (tab === 'Me') return <Me profile={profile} onProfileChange={setProfile} avatar={avatar} devices={devices}
     preferences={notificationPreferences} onPreferencesChange={setNotificationPreferences}
     onSignOut={onSignOut} connectionRequest={connectionRequest} onConnectionRequestHandled={() => setConnectionRequest(false)}
@@ -230,6 +291,7 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
     onManage: id => setEditIds([id]),
     onSelect: editing ? toggleSelection : openDevice,
     onToggle: togglePower,
+    onLoadDemo: loadDemoData,
   };
   const openNotifications = () => setNotificationsOpen(true);
   const background = tab === 'Analytics' ? ['#C3D6E3', '#FFFFFF'] :
@@ -237,7 +299,7 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
   return <LinearGradient colors={background} locations={tab === 'Analytics' ? [0, 0.67] : undefined} style={sharedStyles.screen}>
     <StatusBar barStyle="dark-content" />
     <View ref={dashboardRef} collapsable={false} style={sharedStyles.screen} onLayout={measureAddButton}>
-      <SafeAreaView style={sharedStyles.screen} edges={['top', 'left', 'right']} accessibilityElementsHidden={showTour && !!tourAnchor} importantForAccessibility={showTour && tourAnchor ? 'no-hide-descendants' : 'auto'}>
+      <SafeAreaView style={sharedStyles.screen} edges={['top', 'left', 'right']}>
       {editing && <View style={styles.editHeader}>
         <Pressable style={styles.editButton} accessibilityRole="button" accessibilityLabel="Exit device editing" onPress={finishEditing}>
           <Label size={24}>×</Label>
@@ -253,9 +315,9 @@ function MainTabsContent({ account, saved, storageKey, onSignOut }) {
         {!editing && tab !== 'Devices' && tab !== 'Analytics' && <View style={styles.header}>
             <ProfileAvatar name={profile.name} source={avatar} size={30} style={styles.avatar} />
             <Label size={15} weight={700} style={styles.greeting}>Hi, {profile.name}!</Label>
-          <Pressable ref={addButtonRef} onLayout={measureAddButton} style={styles.action} accessibilityRole="button" accessibilityLabel="Add a device"
+          <Pressable ref={addButtonRef} onLayout={measureAddButton} style={styles.action} hitSlop={8} accessibilityRole="button" accessibilityLabel="Add a device"
             onPress={openPairing}><Icon name="Plus" size={20} /></Pressable>
-          <Pressable style={styles.action} accessibilityRole="button" accessibilityLabel="Notifications"
+          <Pressable style={styles.action} hitSlop={8} accessibilityRole="button" accessibilityLabel="Notifications"
             onPress={openNotifications}><Icon name="Bell" size={19} /></Pressable>
         </View>}
 

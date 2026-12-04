@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { Label, ink, muted } from './ui';
+import { PreviewNotice } from './dailyAnalytics';
 import { sharedStyles as baseSharedStyles } from './sharedStyles';
 import SwipeableSheet from './swipeableSheet';
 
@@ -43,16 +44,17 @@ export default function AlertSettings({ settings, onChange, onClose }) {
         <Circle cx={55} cy={16} r={11} fill={ink} />
       </Svg>
       <Label size={18} weight={700} accessibilityRole="header" style={sharedStyles.centerText}>Set Mold Risk Alerts</Label>
-      <Label size={11} weight={400} style={sharedStyles.centerText}>Configure hardware buzzer and push notifications to prevent excess humidity accumulation.</Label>
+      <Label size={11} weight={400} style={sharedStyles.centerText}>Preview alert preferences for this pod.</Label>
+      <PreviewNotice>Preview only — preferences are stored on this phone. No hardware buzzer, push notification, or device action is triggered.</PreviewNotice>
       <View style={styles.alertRows}>
         <View style={styles.alertRow}>
-          <Label size={11}>Hardware Pod Buzzer</Label>
-          <Switch accessibilityLabel="Hardware Pod Buzzer" value={settings.buzzer}
+          <Label size={11}>Pod Buzzer (preview)</Label>
+          <Switch accessibilityLabel="Pod Buzzer (preview)" value={settings.buzzer}
             onValueChange={value => onChange('buzzer', value)} trackColor={{ false: '#CBD6DD', true: ink }}
             thumbColor="#FFF" />
         </View>
         <View style={[styles.alertRow, sharedStyles.alertDivider]}>
-          <Label size={11} color={muted}>High Mold Risk Alert</Label>
+          <Label size={11} color={muted}>High Mold Risk Alert (preview)</Label>
           <View style={styles.threshold}>
             <Label size={10}>{'>'}</Label>
             <TextInput value={draft} onChangeText={value => {
@@ -65,14 +67,14 @@ export default function AlertSettings({ settings, onChange, onClose }) {
           </View>
         </View>
         <View style={styles.alertRow}>
-          <Label size={11}>Water Tank Full Alert</Label>
-          <Switch accessibilityLabel="Water Tank Full Alert" value={settings.tank}
+          <Label size={11}>Water Tank Full Alert (preview)</Label>
+          <Switch accessibilityLabel="Water Tank Full Alert (preview)" value={settings.tank}
             onValueChange={value => onChange('tank', value)} trackColor={{ false: '#CBD6DD', true: ink }}
             thumbColor="#FFF" />
         </View>
       </View>
       {thresholdError && <Label size={10} color="#A22E36" accessibilityLiveRegion="polite">Enter a number from 20 to 80. The previous value was kept.</Label>}
-      <Label size={9} weight={400} style={styles.alertFootnote}>MoldGuard alerts keep your space protected from spore growth and moisture build-up.</Label>
+      <Label size={9} weight={400} style={styles.alertFootnote}>Preview preferences are saved on this phone. No physical device or push delivery is connected.</Label>
       </ScrollView>
     </SwipeableSheet>
   </View>

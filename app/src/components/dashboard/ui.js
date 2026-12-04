@@ -4,7 +4,8 @@ import { Text } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 export const ink = '#2F4156';
-export const muted = '#7A8A9C';
+// 4.9:1 on white so muted body copy stays readable at small sizes.
+export const muted = '#5F7386';
 
 const icons = {
   Home: 'M3 10 12 3l9 7v11h-6v-7H9v7H3z',

@@ -1,2 +1,6 @@
 .codegraph
 .superpowers
+
+# local build artifacts and runtime logs
+*.apk
+*.log

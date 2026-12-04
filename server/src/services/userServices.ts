@@ -117,6 +117,7 @@ export interface UserService {
   createVerifiedUser(input: CreateVerifiedUserInput): Promise<{ id: string }>
   createVerifiedUserFromHash(input: CreateVerifiedUserFromHashInput): Promise<{ id: string }>
   authenticatePassword(email: string, password: string): Promise<AuthUserRecord>
+  changePassword(userId: string, currentPassword: string, newPassword: string): Promise<void>
   resetPassword(email: string, newPassword: string): Promise<void>
   resetPasswordById(userId: string, newPassword: string): Promise<void>
 }
@@ -134,6 +135,13 @@ export class InvalidCredentialsError extends AuthenticationError {
   constructor() {
     super(INVALID_CREDENTIALS_MESSAGE)
     this.name = "InvalidCredentialsError"
+  }
+}
+
+export class InvalidCurrentPasswordError extends AuthenticationError {
+  constructor() {
+    super("Current password is incorrect")
+    this.name = "InvalidCurrentPasswordError"
   }
 }
 
@@ -198,6 +206,13 @@ export function createUserService(dependencies: {
   async function findByEmail(email: string): Promise<AuthUserRecord | null> {
     return database.user.findUnique({
       where: { email },
+      select: AUTH_USER_SELECT,
+    })
+  }
+
+  async function findById(userId: string): Promise<AuthUserRecord | null> {
+    return database.user.findUnique({
+      where: { id: userId },
       select: AUTH_USER_SELECT,
     })
   }
@@ -387,12 +402,34 @@ export function createUserService(dependencies: {
     }
   }
 
+  async function changePassword(userId: string, currentPassword: string, newPassword: string): Promise<void> {
+    const user = await findById(userId)
+    if (user === null) throw new InvalidCurrentPasswordError()
+
+    // Reuse sign-in's verification path so a wrong current password spends the
+    // same failed-attempt budget and lockout. Unsupported accounts (suspended,
+    // unverified, or Google-only with no credential) fail the same generic way.
+    try {
+      await authenticatePassword(user.email, currentPassword)
+    } catch (error) {
+      if (error instanceof InvalidCredentialsError) throw new InvalidCurrentPasswordError()
+      throw error
+    }
+
+    // resetPasswordById hashes the new password, clears the credential lock
+    // state, and revokes every active session.
+    await resetPasswordById(user.id, newPassword)
+  }
+
   async function resetPasswordById(userId: string, newPassword: string): Promise<void> {
     const passwordHash = await hashPassword(newPassword)
 
     await database.$transaction(async transaction => {
       const user = await transaction.user.findUnique({ where: { id: userId }, select: AUTH_USER_SELECT })
-      if (user === null || !isSupportedUser(user)) throw new InvalidCredentialsError()
+      // Google-first accounts have no credential yet; resetting a password creates one.
+      if (user === null || user.status !== "active" || user.emailVerifiedAt === null) {
+        throw new InvalidCredentialsError()
+      }
 
       const updated = await transaction.userCredential.updateMany({
         where: { userId: user.id },
@@ -402,7 +439,13 @@ export function createUserService(dependencies: {
           lockedUntil: null,
         },
       })
-      if (updated.count !== 1) throw new InvalidCredentialsError()
+      if (updated.count === 0) {
+        await transaction.userCredential.create({
+          data: { userId: user.id, passwordHash, failedAttempts: 0, lockedUntil: null },
+        })
+      } else if (updated.count !== 1) {
+        throw new InvalidCredentialsError()
+      }
 
       await transaction.userSession.updateMany({
         where: { userId: user.id, revokedAt: null },
@@ -417,7 +460,7 @@ export function createUserService(dependencies: {
     return resetPasswordById(user.id, newPassword)
   }
 
-  return { findByEmail, createVerifiedUser, createVerifiedUserFromHash, authenticatePassword, resetPassword, resetPasswordById }
+  return { findByEmail, createVerifiedUser, createVerifiedUserFromHash, authenticatePassword, changePassword, resetPassword, resetPasswordById }
 }
 
 const defaultUserService = createUserService()
@@ -426,5 +469,6 @@ export const findUserByEmail = defaultUserService.findByEmail
 export const createVerifiedUser = defaultUserService.createVerifiedUser
 export const createVerifiedUserFromHash = defaultUserService.createVerifiedUserFromHash
 export const authenticatePassword = defaultUserService.authenticatePassword
+export const changePassword = defaultUserService.changePassword
 export const resetPassword = defaultUserService.resetPassword
 export const resetPasswordById = defaultUserService.resetPasswordById

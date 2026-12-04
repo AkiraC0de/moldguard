@@ -34,7 +34,7 @@ export function DeviceEditToolbar({ count, allFavorites, onFavorite, onDelete })
   </SafeAreaView>;
 }
 
-export default function DeviceList({ visible, compact = false, bluetoothMode = false, filter, setFilter, onSelect, onToggle, onAdd, editIds = null, onManage }) {
+export default function DeviceList({ visible, compact = false, bluetoothMode = false, filter, setFilter, onSelect, onToggle, onAdd, onLoadDemo, editIds = null, onManage }) {
   const styles = useThemeStyles(baseStyles);
   const editing = editIds !== null;
   const [{ shake, clockwise, counterclockwise }] = useState(() => {
@@ -74,8 +74,7 @@ export default function DeviceList({ visible, compact = false, bluetoothMode = f
 
   return <>
     <View style={styles.filters}>
-      {!bluetoothMode && filters.map(item => <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected: filter === item }}
-        hitSlop={5} onPress={() => setFilter(item)}>
+      {!bluetoothMode && filters.map(item => <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected: filter === item }} hitSlop={{ top: 14, bottom: 14 }} onPress={() => setFilter(item)}>
         <Label size={filter === item ? 14 : 12} weight={600} color={filter === item ? ink : muted}>{item}</Label>
       </Pressable>)}
     </View>
@@ -94,6 +93,9 @@ export default function DeviceList({ visible, compact = false, bluetoothMode = f
       <Pressable accessibilityRole="button" style={styles.add} onPress={onAdd}>
         <Icon name="Plus" size={15} /><Label size={11} weight={600}>Add devices</Label>
       </Pressable>
+      {onLoadDemo && filter === 'Favorites' && <Pressable accessibilityRole="button" hitSlop={8} onPress={onLoadDemo}>
+        <Label size={11} color={muted} style={styles.center}>or load demo data</Label>
+      </Pressable>}
     </View> : <Label color={muted}>No devices in this view.</Label>}
   </>;
 }

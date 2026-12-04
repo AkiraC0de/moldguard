@@ -22,6 +22,7 @@ import {
   type OtpRedisClient,
 } from "../services/auth/otpService.js"
 import { hashPassword, verifyPassword } from "../services/auth/passwordService.js"
+import { createAccessToken } from "../services/auth/tokenService.js"
 import { type PendingSignupService } from "../services/auth/pendingSignupService.js"
 
 const SESSION: SessionResponse = {
@@ -35,13 +36,16 @@ interface StoredUser extends AuthUserRecord {
 
 class FakeAuthDatabase {
   readonly users: StoredUser[] = []
+  readonly sessions: Array<{ userId: string; revokedAt: Date | null }> = []
   transactionCalls = 0
   failNextCredentialUpdate = false
   private nextId = 1
 
   readonly user = {
-    findUnique: async ({ where }: { where: { email: string } }) => {
-      const user = this.users.find(candidate => candidate.email === where.email)
+    findUnique: async ({ where }: { where: { email?: string; id?: string } }) => {
+      const user = this.users.find(candidate =>
+        (where.email !== undefined && candidate.email === where.email)
+        || (where.id !== undefined && candidate.id === where.id))
       return user === undefined ? null : this.cloneUser(user)
     },
     create: async ({ data }: { data: { email: string; displayName: string; emailVerifiedAt?: Date | null; status?: string } }) => {
@@ -93,6 +97,19 @@ class FakeAuthDatabase {
       if (where.lockedUntil !== undefined && !sameDate(user.credential.lockedUntil, where.lockedUntil)) return { count: 0 }
       user.credential = { ...user.credential, ...data }
       return { count: 1 }
+    },
+  }
+
+  readonly userSession = {
+    updateMany: async ({ where, data }: { where: { userId: string; revokedAt: null }; data: { revokedAt: Date } }) => {
+      let count = 0
+      for (const session of this.sessions) {
+        if (session.userId === where.userId && session.revokedAt === null) {
+          session.revokedAt = data.revokedAt
+          count += 1
+        }
+      }
+      return { count }
     },
   }
 
@@ -334,11 +351,11 @@ async function close(server: Server): Promise<void> {
   await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
 }
 
-async function request(app: Express, method: string, path: string, body: unknown) {
+async function request(app: Express, method: string, path: string, body: unknown, headers: Record<string, string> = {}) {
   return withServer(app, async baseUrl => {
     const response = await fetch(`${baseUrl}${path}`, {
       method,
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(body),
     })
     return {
@@ -466,6 +483,102 @@ test("invalid reset tokens are rejected before saving a password", async () => {
   })
   assert.equal(response.status, 401)
   assert.deepEqual(response.body, { error: "Authentication failed" })
+})
+
+test("change password requires a bearer token and strict input", async () => {
+  const fixture = createFixture()
+  const app = makeApp(fixture.dependencies)
+
+  const missingAuth = await request(app, "POST", "/api/auth/change-password", {
+    currentPassword: "correct-password",
+    newPassword: "new-password",
+  })
+  assert.equal(missingAuth.status, 401)
+  assert.deepEqual(missingAuth.body, { error: "Authentication required" })
+
+  const extraField = await request(app, "POST", "/api/auth/change-password", {
+    currentPassword: "correct-password",
+    newPassword: "new-password",
+    unexpected: true,
+  })
+  assert.equal(extraField.status, 400)
+  assert.equal(extraField.body.error, "Validation failed")
+
+  const shortNewPassword = await request(app, "POST", "/api/auth/change-password", {
+    currentPassword: "correct-password",
+    newPassword: "short",
+  })
+  assert.equal(shortNewPassword.status, 400)
+  assert.equal(shortNewPassword.body.error, "Validation failed")
+})
+
+test("change password verifies the current password, rotates the hash, clears lockout, and revokes sessions", async () => {
+  const database = new FakeAuthDatabase()
+  const user = database.addUser({ email: "known@example.com", password: "correct-password", failedAttempts: 2 })
+  database.sessions.push({ userId: user.id, revokedAt: null })
+  const hashed: string[] = []
+  const userService = createUserService({
+    database: database as unknown as AuthDatabase,
+    hashPassword: async password => {
+      hashed.push(password)
+      return "new-argon2id-hash"
+    },
+    verifyPassword: async (hash: string, password: string) => hash === "argon2id-test-hash" && password === "correct-password",
+  })
+  const fixture = createFixture({ database, userService })
+
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/change-password", {
+    currentPassword: "correct-password",
+    newPassword: "new-password",
+  }, { authorization: `Bearer ${createAccessToken(user.id)}` })
+
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.body, { message: "Password changed. Please sign in again." })
+  assert.deepEqual(hashed, ["new-password"])
+  assert.equal(user.credential?.passwordHash, "new-argon2id-hash")
+  assert.equal(user.credential?.failedAttempts, 0)
+  assert.equal(user.credential?.lockedUntil, null)
+  assert.notEqual(database.sessions[0].revokedAt, null)
+  assert.equal(JSON.stringify(response.body).includes("new-password"), false)
+})
+
+test("change password rejects a wrong current password without changing the stored hash", async () => {
+  const database = new FakeAuthDatabase()
+  const user = database.addUser({ email: "known@example.com", password: "correct-password" })
+  database.sessions.push({ userId: user.id, revokedAt: null })
+  const fixture = createFixture({ database })
+
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/change-password", {
+    currentPassword: "wrong-password",
+    newPassword: "new-password",
+  }, { authorization: `Bearer ${createAccessToken(user.id)}` })
+
+  assert.equal(response.status, 401)
+  assert.deepEqual(response.body, { error: "Current password is incorrect" })
+  assert.equal(user.credential?.passwordHash, "argon2id-test-hash")
+  assert.equal(user.credential?.failedAttempts, 1)
+  assert.equal(database.sessions[0].revokedAt, null)
+})
+
+test("change password preserves the sign-in lockout without verifying the password", async () => {
+  const database = new FakeAuthDatabase()
+  const user = database.addUser({
+    email: "locked@example.com",
+    password: "correct-password",
+    failedAttempts: 5,
+    lockedUntil: new Date(Date.now() + 60_000),
+  })
+  const fixture = createFixture({ database })
+
+  const response = await request(makeApp(fixture.dependencies), "POST", "/api/auth/change-password", {
+    currentPassword: "correct-password",
+    newPassword: "new-password",
+  }, { authorization: `Bearer ${createAccessToken(user.id)}` })
+
+  assert.equal(response.status, 401)
+  assert.deepEqual(response.body, { error: "Current password is incorrect" })
+  assert.equal(fixture.verificationCalls(), 0)
+  assert.equal(user.credential?.failedAttempts, 5)
 })
 
 test("Google link requires authentication and strict input", async () => {

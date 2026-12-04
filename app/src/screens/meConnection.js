@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import SwipeableSheet from '../components/dashboard/swipeableSheet';
 import { Icon, Label, ink } from '../components/dashboard/ui';
+import { PreviewNotice } from '../components/dashboard/dailyAnalytics';
 import { sharedStyles } from '../components/dashboard/sharedStyles';
 
 export default function MeConnection({ mode, devices, selectedId, onSave, onClose }) {
@@ -20,28 +21,29 @@ export default function MeConnection({ mode, devices, selectedId, onSave, onClos
           <View style={styles.header}>
             <View style={styles.icon}><Icon name={pairing ? 'Bluetooth' : 'Wifi'} color="#357DB4" size={22} /></View>
             <View style={styles.fill}>
-              <Label size={18} weight={700}>{pairing ? 'Connect via Bluetooth' : 'Connection mode'}</Label>
-              <Label size={10} color="#657D96">{pairing ? 'Choose one nearby paired pod' : 'Choose how you connect to your pods'}</Label>
+              <Label size={18} weight={700}>{pairing ? 'Bluetooth preview' : 'Connection mode (preview)'}</Label>
+              <Label size={10} color="#657D96">{pairing ? 'Choose one pod from this preview list' : 'Preview how you connect to your pods'}</Label>
             </View>
           </View>
-          <Label size={11} color="#657D96">{pairing ? 'Keep your phone close to the pod you want to manage.' : 'Use online access for your connected pods, or Bluetooth to manage a nearby pod.'}</Label>
+          <PreviewNotice>Preview only — no Bluetooth scan or online connection is made, and readings come from the sample feed.</PreviewNotice>
+          <Label size={11} color="#657D96">{pairing ? 'Choose a pod below. No Bluetooth scan is performed in this preview.' : 'Preview online or Bluetooth mode. Neither mode connects to physical hardware in this build.'}</Label>
           {pairing ? <>
             <Label size={11} color="#237469" style={styles.bluetooth}>● Bluetooth preview</Label>
-            <Label size={10} weight={700}>NEARBY PAIRED PODS ({devices.length})</Label>
+            <Label size={10} weight={700}>PODS IN THIS PREVIEW ({devices.length})</Label>
             {devices.map(pod => <Choice key={pod.id} title={pod.name} subtitle={pod.room} selected={selected === pod.id} onPress={() => setSelected(pod.id)} />)}
-            {!devices.length && <Label size={11}>No pods are available in this demo.</Label>}
-            <Label size={11} style={styles.note}>Manage one nearby pod at a time in Bluetooth mode.</Label>
+            {!devices.length && <Label size={11}>No pods are available in this preview.</Label>}
+            <Label size={11} style={styles.note}>Bluetooth preview limits the device list to one pod at a time.</Label>
             <Pressable accessibilityRole="button" onPress={() => setShowTip(!showTip)} style={styles.textButton}>
               <Label color="#357DB4" size={11}>Can’t find your pod?</Label>
             </Pressable>
-            {showTip && <Label size={11} color="#657D96">A pod must be paired before it appears here. This demo lists the pods already in My Devices.</Label>}
+            {showTip && <Label size={11} color="#657D96">This preview lists pods already in My Devices; it does not scan for nearby hardware.</Label>}
           </> : <>
             <Label size={10} weight={700}>CONNECTION PREFERENCE</Label>
-            <Choice title="Online mode" subtitle="Manage your online pods and access synced history and weather updates."
+            <Choice title="Online mode" subtitle="Preview managing all pods; history is not synced and weather is sample data."
               selected={choice === 'online'} onPress={() => setChoice('online')} />
-            <Choice title="Bluetooth mode" subtitle="Manage one nearby pod at a time and view its local readings."
+            <Choice title="Bluetooth mode" subtitle="Preview managing one pod at a time; readings come from the sample feed."
               selected={choice === 'bluetooth'} onPress={() => setChoice('bluetooth')} />
-            {choice === 'online' && <Label size={11} style={styles.note}>Choose Bluetooth mode to select a nearby pod next.</Label>}
+            {choice === 'online' && <Label size={11} style={styles.note}>Choose Bluetooth mode to pick one pod in this preview.</Label>}
           </>}
           <Pressable accessibilityRole="button" style={[styles.button, pairing && !selected && styles.disabled]} disabled={pairing && !selected}
             onPress={() => {
@@ -49,7 +51,7 @@ export default function MeConnection({ mode, devices, selectedId, onSave, onClos
               else if (choice === 'bluetooth') setPairing(true);
               else onSave('online', null);
             }}>
-            <Label size={12} color="#FFF" weight={700}>{pairing ? 'Connect to selected pod' : 'Continue'}</Label>
+            <Label size={12} color="#FFF" weight={700}>{pairing ? 'Use selected pod (preview)' : choice === 'bluetooth' ? 'Choose a pod (preview)' : 'Save preference'}</Label>
           </Pressable>
           {pairing && <Pressable accessibilityRole="button" onPress={close} style={styles.textButton}><Label size={11} color="#657D96">Back to connection mode</Label></Pressable>}
         </ScrollView>

@@ -1,9 +1,9 @@
 import MainTabs from './src/navigation/MainTabs';
 import LegalDocument from './src/screens/legalDocument';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AccessibilityInfo, Alert, Animated, BackHandler, Image, KeyboardAvoidingView, Modal,
-  Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
+  AccessibilityInfo, ActivityIndicator, Alert, Animated, BackHandler, Image, KeyboardAvoidingView, Modal,
+  PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
   useWindowDimensions,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -12,53 +12,59 @@ import { useFonts, Poppins_400Regular, Poppins_500Medium, Poppins_600SemiBold, P
 import { Inter_500Medium } from '@expo-google-fonts/inter';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
+import {
+  signIn, signUpRequest, signUpVerify, resendSignUpCode, signInWithGoogle, signOut,
+  requestPasswordReset, verifyPasswordReset, confirmPasswordReset, restoreSession,
+} from './src/lib/auth';
+import { consumeGoogleRedirect, startGoogleSignIn } from './src/lib/google';
 
 const NAVY = '#2F4156';
-const BLUE = '#577C8E';
-const PALE = '#CBD9E6';
+const BLUE = '#456B80';
+const MUTED = '#4E6B82';
 const TEAL = '#26A69A';
-const demoAccounts = [
-  { email: 'demo@example.com', password: 'MoldGuardDemo26!', name: 'Hayley', seeded: true },
-  { email: 'new@example.com', password: 'MoldGuardNew26!', name: 'New User', seeded: false },
-  { email: 'tour@example.com', password: 'MoldGuardTour26!', name: 'Tour Tester', seeded: false },
-];
+const LINK = '#0F766E';
+const ERROR = '#A22E36';
 const INTRO_KEY = 'moldguard.intro.complete';
-const DEMO_CODE = '339976';
+const AUTH_MAX_WIDTH = 420;
 const DEVICE = require('./assets/moldguard/device.png');
 const slides = [
   { title: 'MOLDGUARD', description: 'Monitor. Protect. Prevent.' },
-  { title: 'Device Control', description: 'Control your devices at any time.', photo: require('./assets/moldguard/device-control.png'), icon: '📱' },
-  { title: 'Smart Microclimate Sensing', description: 'Automatically detect humidity spikes and virtual surface dew points in real time.', photo: require('./assets/moldguard/microclimate.png'), icon: '🌍', tall: true },
-  { title: 'Predictive Trend Reports', description: 'Track humidity trends, virtual dew points, and dehumidifier runtime history.', photo: require('./assets/moldguard/trends.png'), icon: '🔍' },
-  { title: 'Automated Protection', description: 'MoldGuard automatically triggers dehumidification whenever risk levels rise.', photo: require('./assets/moldguard/protection.png'), icon: '🛡️' },
+  { title: 'Device Control', description: 'Preview device controls and see how remote pod management will work.', photo: require('./assets/moldguard/device-control.png'), icon: '📱' },
+  { title: 'Smart Microclimate Sensing', description: 'See humidity, temperature, and calculated surface dew points from a sample feed.', photo: require('./assets/moldguard/microclimate.png'), icon: '🌍', tall: true },
+  { title: 'Predictive Trend Reports', description: 'Preview trend reports for humidity, dew points, and dehumidifier runtime.', photo: require('./assets/moldguard/trends.png'), icon: '🔍' },
+  { title: 'Protection Preview', description: 'Preview how MoldGuard could automate dehumidification when risk levels rise.', photo: require('./assets/moldguard/protection.png'), icon: '🛡️' },
 ];
-
-function At({ x = 0, y, w = 390, h, style, children, ...props }) {
-  return <View {...props} style={[{ position: 'absolute', left: x, top: y, width: w, height: h }, style]}>{children}</View>;
-}
 
 function Copy({ children, size = 12, color = BLUE, face = 'Poppins_500Medium', style, ...props }) {
   return <Text {...props} style={[{ color, fontFamily: face, fontSize: size, includeFontPadding: false }, style]}>{children}</Text>;
 }
 
-function Caption({ y, children, size, color, face, x = 0, w = 390, header }) {
-  return <At x={x} y={y} w={w}><Copy accessibilityRole={header ? 'header' : undefined}
-    size={size} color={color} face={face} style={styles.centerText}>{children}</Copy></At>;
+function Button({ label, busyLabel, onPress, secondary, intro, disabled, busy, style }) {
+  const active = !disabled;
+  const text = busy && busyLabel ? busyLabel : label;
+  return <Pressable accessibilityRole="button" accessibilityLabel={busy ? `${label}, please wait` : label}
+    accessibilityState={{ disabled: !!disabled, busy: !!busy }} aria-busy={busy || undefined}
+    disabled={disabled} hitSlop={6} onPress={onPress}
+    style={({ pressed }) => [styles.button, secondary && styles.buttonSecondary, intro && styles.buttonIntro,
+      !active && styles.buttonDisabled, pressed && active && styles.buttonPressed, style]}>
+    {busy && <ActivityIndicator size="small" color={secondary ? NAVY : '#FFF'} style={styles.buttonSpinner} />}
+    <Copy size={15} color={secondary ? NAVY : '#FFF'} face={secondary ? 'Poppins_600SemiBold' : 'Poppins_700Bold'}>{text}</Copy>
+  </Pressable>;
 }
 
-function Button({ x, y, w, h = 39, label, onPress, secondary, intro, disabled }) {
-  return <At x={x} y={y} w={w} h={h}>
-    <Pressable accessibilityRole="button" disabled={disabled} hitSlop={4} onPress={onPress}
-      style={({ pressed }) => [styles.fill, { borderRadius: intro ? 10 : 20,
-        backgroundColor: secondary ? '#F5F5F5' : NAVY, opacity: pressed ? 0.75 : 1 }]}>
-      <Copy size={13} color={secondary ? NAVY : '#FFF'} face={intro ? 'Poppins_500Medium' : 'Poppins_700Bold'}>{label}</Copy>
-    </Pressable>
-  </At>;
+function Action({ children, onPress, bold, color = LINK, disabled }) {
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!disabled }} disabled={disabled}
+    hitSlop={8} onPress={onPress} style={({ pressed }) => [styles.action, pressed && !disabled && styles.actionPressed]}>
+    <Copy color={color} size={13} face={bold ? 'Poppins_700Bold' : 'Poppins_500Medium'} style={styles.underline}>{children}</Copy>
+  </Pressable>;
 }
 
-function Action({ children, onPress, bold, color = TEAL }) {
-  return <Copy accessibilityRole="button" onPress={onPress} color={color} size={10}
-    face={bold ? 'Poppins_700Bold' : 'Poppins_500Medium'} style={styles.underline}>{children}</Copy>;
+function FormBanner({ children, tone = 'error' }) {
+  if (!children) return null;
+  return <View accessibilityRole={tone === 'error' ? 'alert' : undefined} accessibilityLiveRegion="polite"
+    style={[styles.banner, tone === 'notice' && styles.noticeBanner]}>
+    <Copy size={12} color={tone === 'error' ? ERROR : LINK} style={styles.bannerText}>{children}</Copy>
+  </View>;
 }
 
 function GoogleMark() {
@@ -77,16 +83,20 @@ function PasswordIcon({ visible }) {
   </Svg>;
 }
 
-function Field({ y, label, visible, toggle, ...input }) {
-  return <At x={34} y={y} w={322}>
-    <Copy size={11} face="Poppins_600SemiBold" style={styles.label}>{label}</Copy>
-    <View style={styles.inputBox}>
-      <TextInput {...input} accessibilityLabel={label} style={styles.input} autoCorrect={false}
-        selectionColor={TEAL} secureTextEntry={toggle ? !visible : undefined} />
-      {toggle && <Pressable accessibilityRole="button" accessibilityLabel={visible ? 'Hide password' : 'Show password'}
+function Field({ label, error, visible, toggle, invalid, inputRef, style, ...input }) {
+  return <View style={[styles.field, style]}>
+    <Copy size={12} face="Poppins_600SemiBold" color={NAVY} style={styles.label}>{label}</Copy>
+    <View style={[styles.inputBox, invalid && styles.inputBoxInvalid]}>
+      <TextInput {...input} ref={inputRef} accessibilityLabel={label} aria-invalid={invalid || undefined}
+        style={styles.input} autoCorrect={false} placeholderTextColor="#73879A" selectionColor={TEAL}
+        secureTextEntry={toggle ? !visible : undefined} />
+      {toggle && <Pressable hitSlop={2} accessibilityRole="button" accessibilityLabel={visible ? 'Hide password' : 'Show password'}
         onPress={toggle} style={styles.eye}><PasswordIcon visible={visible} /></Pressable>}
     </View>
-  </At>;
+    <View style={styles.errorSlot} accessibilityLiveRegion="polite" accessibilityRole={error ? 'alert' : undefined}>
+      {!!error && <Copy size={12} color={ERROR}>{error}</Copy>}
+    </View>
+  </View>;
 }
 
 function VerificationMark() {
@@ -119,45 +129,87 @@ export default function App() {
 }
 
 function MoldGuard() {
-  const { width } = useWindowDimensions();
-  const scale = Math.min(width / 390, 1.2);
+  const { height } = useWindowDimensions();
+  const introHeight = Math.min(340, Math.max(190, Math.round(height * 0.38)));
   const [screen, setScreen] = useState('splash');
   const [slide, setSlide] = useState(0);
   const [name, setName] = useState('');
   const [account, setAccount] = useState(null);
-  const [previewAccounts, setPreviewAccounts] = useState(demoAccounts);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [visible, setVisible] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
+  const [errorField, setErrorField] = useState(null);
+  const otpRef = useRef(null);
+  const resetOtpRef = useRef(null);
+  const nameRef = useRef(null);
+  const emailRef = useRef(null);
+  const passwordRef = useRef(null);
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [resetToken, setResetToken] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
   const [leavingIntro, setLeavingIntro] = useState(false);
   const [termsOpen, setTermsOpen] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
   const signup = screen === 'signup';
   const page = slides[slide];
   const last = slide === slides.length - 1;
+  const formError = error && !errorField ? error : '';
 
   function navigate(next) {
     setError('');
+    setErrorField(null);
+    setNotice('');
     setVisible(false);
     setScreen(next);
   }
 
   useEffect(() => {
     let active = true;
-    const timer = setTimeout(async () => {
+    (async () => {
+      const redirect = consumeGoogleRedirect();
+      if (redirect?.error) {
+        setError(redirect.error);
+        setScreen('signin');
+        return;
+      }
+      if (redirect?.idToken) {
+        try {
+          const user = await signInWithGoogle(redirect.idToken);
+          if (!active) return;
+          setAccount(user);
+          setScreen('complete');
+        } catch (failure) {
+          if (!active) return;
+          setError(failure.message);
+          setScreen('signin');
+        }
+        return;
+      }
+
+      const restored = await restoreSession();
+      if (!active) return;
+      if (restored?.user) {
+        setAccount(restored.user);
+        setScreen('complete');
+        return;
+      }
       const seen = await AsyncStorage.getItem(INTRO_KEY).catch(() => null);
       if (active) setScreen(seen === 'yes' ? 'signin' : 'intro');
-    }, 900);
-    return () => { active = false; clearTimeout(timer); };
+    })();
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (screen === 'intro' && slide > 0 && !leavingIntro) { setSlide(slide - 1); return true; }
       if (screen === 'verify') { navigate('signup'); return true; }
-      if (['signup', 'verified', 'complete'].includes(screen)) {
+      if (['forgot', 'reset', 'reset-new'].includes(screen)) { setPassword(''); navigate('signin'); return true; }
+      if (['signup', 'verified'].includes(screen)) {
         setPassword(''); navigate('signin'); return true;
       }
       return false;
@@ -167,9 +219,25 @@ function MoldGuard() {
 
   useEffect(() => {
     if (screen !== 'verified') return undefined;
-    const timer = setTimeout(() => navigate('signin'), 2200);
+    const timer = setTimeout(() => setScreen(account ? 'complete' : 'signin'), 2200);
     return () => clearTimeout(timer);
-  }, [screen]);
+  }, [screen, account]);
+
+  useEffect(() => {
+    let active = true;
+    AccessibilityInfo.isReduceMotionEnabled().then(value => { if (active) setReducedMotion(value); }).catch(() => {});
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', value => {
+      if (active) setReducedMotion(value);
+    });
+    return () => { active = false; subscription?.remove?.(); };
+  }, []);
+
+  // Screen readers on iOS do not announce live regions, so surface form messages explicitly.
+  useEffect(() => {
+    const message = error || notice;
+    if (!message || Platform.OS !== 'ios') return;
+    AccessibilityInfo.announceForAccessibility(message);
+  }, [error, notice]);
 
   async function advanceIntro() {
     if (!last) { setSlide(slide + 1); return; }
@@ -179,44 +247,208 @@ function MoldGuard() {
     finally { setLeavingIntro(false); navigate('signin'); }
   }
 
-  function submit() {
-    if (signup && !name.trim()) { setError('Enter your name.'); return; }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError('Enter a valid email address.'); return; }
+  const introSwipe = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, gesture) =>
+      Math.abs(gesture.dx) > 14 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5,
+    onPanResponderRelease: (_, gesture) => {
+      if (gesture.dx <= -50) advanceIntro();
+      else if (gesture.dx >= 50 && slide > 0 && !leavingIntro) setSlide(slide - 1);
+    },
+  }), [slide, leavingIntro]);
+
+  // ponytail: RN Web's responder system ignores mouse drags here; native uses PanResponder.
+  const introRef = useRef(null);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || screen !== 'intro') return undefined;
+    const node = introRef.current;
+    if (!node) return undefined;
+    let startX = null;
+    let startY = null;
+    const onDown = event => { startX = event.clientX; startY = event.clientY; };
+    const onUp = event => {
+      if (startX === null) { return; }
+      const dx = event.clientX - startX;
+      const dy = event.clientY - startY;
+      startX = null;
+      startY = null;
+      if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+      if (dx < 0) advanceIntro();
+      else if (slide > 0 && !leavingIntro) setSlide(slide - 1);
+    };
+    node.addEventListener('pointerdown', onDown);
+    node.addEventListener('pointerup', onUp);
+    return () => {
+      node.removeEventListener('pointerdown', onDown);
+      node.removeEventListener('pointerup', onUp);
+    };
+  }, [screen, slide, leavingIntro]);
+
+  function clearError(field) {
+    if (field && errorField && field !== errorField) return;
+    if (error) setError('');
+    if (errorField) setErrorField(null);
+  }
+
+  function fail(field, message, ref) {
+    setError(message);
+    setErrorField(field);
+    ref?.current?.focus();
+  }
+
+  async function submit() {
+    if (busy) return;
+    if (signup && !name.trim()) { fail('name', 'Enter your name.', nameRef); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { fail('email', 'Enter a valid email address.', emailRef); return; }
     if (signup ? password.length < 8 : !password) {
-      setError(signup ? 'Use at least 8 characters.' : 'Enter your password.'); return;
-    }
-    if (signup && !accepted) { setError('Accept the terms to continue.'); return; }
-    const normalized = email.trim().toLowerCase();
-    const match = previewAccounts.find(item => item.email === normalized);
-    if (signup) {
-      if (match) { setError('An account already uses this email.'); return; }
-      setCode('');
-      navigate('verify');
+      fail('password', signup ? 'Use at least 8 characters.' : 'Enter your password.', passwordRef);
       return;
     }
-    if (!match || match.password !== password) { setError('Email or password is incorrect.'); return; }
-    setAccount({ email: match.email, name: match.name, seeded: match.seeded });
-    setPassword('');
-    navigate('complete');
+    if (signup && !accepted) { setError('Accept the terms to continue.'); setErrorField('terms'); return; }
+
+    setBusy(true);
+    setError('');
+    setErrorField(null);
+    try {
+      if (signup) {
+        await signUpRequest({ name: name.trim(), email: email.trim().toLowerCase(), password });
+        setCode('');
+        navigate('verify');
+      } else {
+        const user = await signIn(email.trim().toLowerCase(), password);
+        setAccount(user);
+        setPassword('');
+        navigate('complete');
+      }
+    } catch (failure) {
+      setError(failure.message);
+      setErrorField(failure.status === 401 ? 'password' : null);
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function verifySignup() {
-    if (code !== DEMO_CODE) { setError('Enter the six-digit preview code.'); return; }
-    setPreviewAccounts(current => [...current, { email: email.trim().toLowerCase(), password, name: name.trim(), seeded: false }]);
-    setPassword('');
-    navigate('verified');
+  async function verifySignup() {
+    if (busy) return;
+    if (!/^\d{6}$/.test(code)) { fail('code', 'Enter the six-digit code from your email.', otpRef); return; }
+    setBusy(true);
+    setError('');
+    setErrorField(null);
+    try {
+      const user = await signUpVerify(email.trim().toLowerCase(), code);
+      setAccount(user);
+      setPassword('');
+      navigate('verified');
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
   }
 
-  if (screen === 'complete') return <MainTabs key={account.email} account={account} onSignOut={() => {
+  async function resendCode() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setErrorField(null);
+    try {
+      await resendSignUpCode(email.trim().toLowerCase());
+      setNotice('A new code is on its way. Check your inbox and spam folder.');
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendResetCode() {
+    if (busy) return;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { fail('email', 'Enter a valid email address.', emailRef); return; }
+    setBusy(true);
+    setError('');
+    setErrorField(null);
+    try {
+      await requestPasswordReset(email.trim().toLowerCase());
+      setResetCode('');
+      navigate('reset');
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function checkResetCode() {
+    if (busy) return;
+    if (!/^\d{6}$/.test(resetCode)) { fail('code', 'Enter the six-digit code from your email.', resetOtpRef); return; }
+    setBusy(true);
+    setError('');
+    setErrorField(null);
+    try {
+      const token = await verifyPasswordReset(email.trim().toLowerCase(), resetCode);
+      setResetToken(token);
+      setResetPassword('');
+      navigate('reset-new');
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveNewPassword() {
+    if (busy) return;
+    if (resetPassword.length < 8) { fail('password', 'Use at least 8 characters.', passwordRef); return; }
+    setBusy(true);
+    setError('');
+    setErrorField(null);
+    try {
+      await confirmPasswordReset(resetToken, resetPassword);
+      setResetToken('');
+      setResetCode('');
+      setPassword('');
+      navigate('signin');
+      setNotice('Password updated. Sign in with your new password.');
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function continueWithGoogle() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setErrorField(null);
+    try {
+      const result = await startGoogleSignIn();
+      if (result?.error) throw new Error(result.error);
+      if (result?.idToken) {
+        const user = await signInWithGoogle(result.idToken);
+        setAccount(user);
+        navigate('complete');
+      }
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSignOut() {
+    await signOut(account ? await restoreSession() : null);
     setAccount(null);
     setEmail('');
+    setPassword('');
     navigate('signin');
-  }} />;
+  }
+
+  if (screen === 'complete') return <MainTabs key={account.email} account={account} onSignOut={handleSignOut} />;
 
   if (screen === 'splash') return <View style={styles.page}>
     <StatusBar hidden />
     <LinearGradient colors={['#C3D7E3', '#FFFFFF']} style={styles.splash}>
-      <Image source={DEVICE} resizeMode="contain" style={styles.splashDevice} />
+      <Image source={DEVICE} resizeMode="contain" style={styles.splashDevice} accessible={false} />
       <View style={styles.wordmark} accessibilityLabel="MoldGuard">
         {'MOLDGUARD'.split('').map((letter, index) => {
           const offset = index - 4;
@@ -227,121 +459,208 @@ function MoldGuard() {
     </LinearGradient>
   </View>;
 
-  return <SafeAreaView style={styles.page} edges={['left', 'right']}>
+  return <SafeAreaView style={styles.page} edges={['top', 'bottom', 'left', 'right']}>
     <StatusBar hidden={false} barStyle="dark-content" />
-    <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView key={screen} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.viewport}
+    <KeyboardAvoidingView style={styles.page} behavior={Platform.select({ ios: 'padding', android: 'height' })}>
+      <ScrollView key={screen} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.authScroll}
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         showsVerticalScrollIndicator={false} bounces={false}>
-        <View style={{ width: 390 * scale, height: 844 * scale }}>
-          <View style={{ width: 390, height: 844, transformOrigin: 'top left', transform: [{ scale }] }}>
-            {screen === 'intro' && <>
-              {page.photo ? <>
-                <At x={63} y={page.tall ? 59 : 157} w={265} h={page.tall ? 364 : 265}>
-                  <Image source={page.photo} style={styles.photo} resizeMode="cover" />
-                </At>
-                <At y={page.tall ? 325 : 340} h={159} style={styles.fill} pointerEvents="none">
-                  <Copy size={105}>{page.icon}</Copy>
-                </At>
-                <Caption y={509} size={20} face="Poppins_700Bold" header>{page.title}</Caption>
-                <Caption x={77} w={236} y={539} size={13} color={PALE}>{page.description}</Caption>
-              </> : <>
-                <At x={113} y={222} w={164} h={164}>
-                  <Image source={DEVICE} style={styles.photo} resizeMode="contain" />
-                </At>
-                <Caption y={378} size={32} face="Poppins_700Bold" header>{page.title}</Caption>
-                <Caption y={414} size={13} color={PALE} face="Poppins_400Regular">{page.description}</Caption>
-              </>}
-              <At y={739} h={8} style={styles.dots}>
-                {slides.map((item, index) => <View key={item.title}
-                  style={[styles.dot, { backgroundColor: index === slide ? PALE : '#E0EAF1' }]} />)}
-              </At>
-              {slide > 0 && !last && <Button x={33} y={768} w={154} h={33} label="Previous" intro secondary onPress={() => setSlide(slide - 1)} />}
-              <Button x={slide === 0 || last ? 35 : 210} y={768}
-                w={slide === 0 || last ? 328 : 154} h={slide === 0 || last ? 39 : 33}
-                intro label={last ? 'Sign In' : 'Next'} onPress={advanceIntro} disabled={leavingIntro} />
-            </>}
+        <View style={styles.authColumn}>
+          {screen === 'intro' && <View ref={introRef} style={styles.intro} {...introSwipe.panHandlers}>
+            <View style={[styles.introMedia, page.photo && styles.introPhotoFrame, { height: introHeight }]}>
+              {page.photo
+                ? <Image source={page.photo} style={styles.introPhoto} resizeMode="cover" accessible={false} />
+                : <Image source={DEVICE} style={styles.introDevice} resizeMode="contain" accessible={false} />}
+              {!!page.icon && <View style={styles.iconBadge} pointerEvents="none"><Text style={styles.iconEmoji}>{page.icon}</Text></View>}
+            </View>
+            <View style={styles.introCopy}>
+              <Copy size={22} color={NAVY} face="Poppins_700Bold" accessibilityRole="header" style={styles.centerText}>{page.title}</Copy>
+              <Copy size={14} color={MUTED} face={page.photo ? 'Poppins_500Medium' : 'Poppins_400Regular'}
+                style={[styles.centerText, styles.introDescription]}>{page.description}</Copy>
+              <Copy size={11} color={MUTED} style={[styles.centerText, styles.previewNote]}>
+                Preview build — device controls, sensor readings, and alerts are simulated.
+              </Copy>
+            </View>
+            <View style={styles.dots}>
+              {slides.map((item, index) => <Pressable key={item.title} onPress={() => setSlide(index)}
+                hitSlop={4} accessibilityRole="button" accessibilityLabel={'Slide ' + (index + 1)}
+                accessibilityState={{ selected: index === slide }} style={styles.dotTarget}>
+                <View style={[styles.dot, index === slide && styles.dotActive]} />
+              </Pressable>)}
+            </View>
+            <View style={styles.introActions}>
+              {slide > 0 && !last && <Button intro secondary label="Previous"
+                style={styles.introButton} onPress={() => setSlide(slide - 1)} />}
+              <Button intro label={last ? 'Sign In' : 'Next'} onPress={advanceIntro} disabled={leavingIntro} busy={leavingIntro}
+                style={styles.introButton} />
+            </View>
+          </View>}
 
-            {(screen === 'signin' || signup) && <>
-              {signup && <At x={27} y={67} w={36} h={38}>
-                <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in" hitSlop={6}
-                  onPress={() => { setPassword(''); navigate('signin'); }}>
-                  <Copy size={25}>‹</Copy>
-                </Pressable>
-              </At>}
-              <At x={136} y={signup ? 103 : 106} w={120} h={120}>
-                <Image source={DEVICE} style={styles.photo} resizeMode="contain" />
-              </At>
-              <Caption y={signup ? 244 : 250} size={24} face="Poppins_700Bold" header>{signup ? 'Create Account' : 'Sign In'}</Caption>
-              <Caption x={75} w={244} y={signup ? 280 : 286} size={12} color={PALE}>
+          {(screen === 'signin' || signup) && <>
+            {signup && <View style={styles.topBar}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in" hitSlop={8}
+                onPress={() => { setPassword(''); navigate('signin'); }} style={styles.backButton}>
+                <Copy size={26} color={NAVY}>‹</Copy>
+              </Pressable>
+            </View>}
+            <View style={styles.authHero}><Image source={DEVICE} style={styles.authHeroImage} resizeMode="contain" accessible={false} /></View>
+            <View style={styles.authHeader}>
+              <Copy size={26} color={NAVY} face="Poppins_700Bold" accessibilityRole="header" style={styles.centerText}>{signup ? 'Create Account' : 'Sign In'}</Copy>
+              <Copy size={14} color={MUTED} style={styles.centerText}>
                 {signup ? 'Fill your information below or register with your social account.' : 'Hi! Welcome Back, you’ve been missed.'}
-              </Caption>
-              {signup && <Field y={331} label="Name" value={name} onChangeText={setName} autoComplete="name" />}
-              <Field y={signup ? 398 : 336} label="Email" value={email} onChangeText={setEmail}
-                autoComplete="email" autoCapitalize="none" keyboardType="email-address" />
-              <Field y={signup ? 470 : 412} label="Password" value={password} onChangeText={setPassword}
-                autoComplete={signup ? 'new-password' : 'current-password'} autoCapitalize="none"
+              </Copy>
+            </View>
+            <View style={styles.form}>
+              {signup && <Field label="Name" value={name} inputRef={nameRef} autoComplete="name" returnKeyType="next"
+                invalid={errorField === 'name'} error={errorField === 'name' ? error : ''} autoFocus
+                onChangeText={value => { setName(value); clearError('name'); }}
+                onSubmitEditing={() => emailRef.current?.focus()} />}
+              <Field label="Email" value={email} inputRef={emailRef} autoComplete="email" autoCapitalize="none" keyboardType="email-address"
+                returnKeyType="next" autoFocus={!signup} invalid={errorField === 'email'} error={errorField === 'email' ? error : ''}
+                onChangeText={value => { setEmail(value); clearError('email'); }}
+                onSubmitEditing={() => passwordRef.current?.focus()} />
+              <Field label="Password" value={password} inputRef={passwordRef} autoComplete={signup ? 'new-password' : 'current-password'}
+                autoCapitalize="none" returnKeyType="go" onSubmitEditing={submit} invalid={errorField === 'password'}
+                error={errorField === 'password' ? error : ''} onChangeText={value => { setPassword(value); clearError('password'); }}
                 visible={visible} toggle={() => setVisible(!visible)} />
-              {signup ? <At x={34} y={535} w={322} h={24} style={styles.terms}>
-                <Pressable accessibilityRole="checkbox" accessibilityLabel="Agree to Terms and Conditions"
-                  accessibilityState={{ checked: accepted }} onPress={() => setAccepted(!accepted)}
-                  style={styles.terms} hitSlop={5}>
-                  <View style={styles.checkbox}><Copy color="#FFF" size={13}>{accepted ? '✓' : ''}</Copy></View>
-                  <Copy color={NAVY} size={12} face="Inter_500Medium">Agree with</Copy>
-                </Pressable>
-                <Action onPress={() => setTermsOpen(true)}>Terms & Conditions</Action>
-              </At> : <At x={233} y={474} w={123} style={styles.right}>
-                <Action onPress={() => Alert.alert('Password reset', 'Password reset needs an authentication service.')}>Forgot Password?</Action>
-              </At>}
-              {!!error && <Caption y={signup ? 562 : 492} size={11} color="#A22E36">{error}</Caption>}
-              <Button x={signup ? 34 : 36} y={signup ? 585 : 519} w={322} label={signup ? 'Sign Up' : 'Sign In'} onPress={submit} />
-              <At x={74} y={signup ? 666 : 596} w={247} h={19} style={styles.divider}>
-                <View style={styles.dividerLine} /><Copy size={10}>or sign in with</Copy><View style={styles.dividerLine} />
-              </At>
-              <At x={signup ? 175 : 170} y={signup ? 700 : 641} w={50} h={50}>
-                <Pressable style={styles.google} accessibilityRole="button" accessibilityLabel="Sign in with Google"
-                  onPress={() => Alert.alert('Google sign-in', 'Google sign-in needs an authentication service.')}>
+              {signup ? <View style={styles.termsBlock}>
+                <View style={styles.termsRow}>
+                  <Pressable accessibilityRole="checkbox" accessibilityLabel="Agree to Terms and Conditions"
+                    accessibilityState={{ checked: accepted }} onPress={() => { setAccepted(!accepted); clearError('terms'); }}
+                    hitSlop={4} style={styles.termsCheck}>
+                    <View style={[styles.checkbox, accepted && styles.checkboxChecked]}>{accepted && <Copy color="#FFF" size={13}>✓</Copy>}</View>
+                    <Copy color={NAVY} size={13} face="Inter_500Medium">Agree with</Copy>
+                  </Pressable>
+                  <Action onPress={() => setTermsOpen(true)}>Terms & Conditions</Action>
+                </View>
+                <View style={styles.errorSlot} accessibilityLiveRegion="polite" accessibilityRole={errorField === 'terms' ? 'alert' : undefined}>
+                  {errorField === 'terms' && <Copy size={12} color={ERROR}>{error}</Copy>}
+                </View>
+              </View> : <View style={styles.forgotRow}>
+                <Action onPress={() => { setPassword(''); navigate('forgot'); }}>Forgot Password?</Action>
+              </View>}
+              <FormBanner>{formError}</FormBanner>
+              <FormBanner tone="notice">{notice}</FormBanner>
+              <Button label={signup ? 'Sign Up' : 'Sign In'} busyLabel="Please wait…" disabled={busy} busy={busy} onPress={submit} />
+              <View style={styles.divider}>
+                <View style={styles.dividerLine} /><Copy size={12} color={MUTED}>or sign in with</Copy><View style={styles.dividerLine} />
+              </View>
+              <View style={styles.googleRow}>
+                <Pressable style={({ pressed }) => [styles.google, busy && styles.buttonDisabled, pressed && !busy && styles.buttonPressed]}
+                  accessibilityRole="button" accessibilityLabel="Sign in with Google" accessibilityState={{ disabled: busy, busy }}
+                  disabled={busy} onPress={continueWithGoogle}>
                   <GoogleMark />
                 </Pressable>
-              </At>
-              <At y={signup ? 790 : 743} style={styles.inline}>
-                <Copy size={10}>{signup ? 'Already have an account? ' : 'Don’t have an account? '}</Copy>
+              </View>
+              <View style={styles.inline}>
+                <Copy size={13} color={MUTED}>{signup ? 'Already have an account? ' : 'Don’t have an account? '}</Copy>
                 <Action bold onPress={() => { setPassword(''); navigate(signup ? 'signin' : 'signup'); }}>
                   {signup ? 'Sign In' : 'Sign Up'}
                 </Action>
-              </At>
-            </>}
+              </View>
+            </View>
+          </>}
 
-            {screen === 'verify' && <>
-              <Caption y={158} size={24} face="Poppins_700Bold" header>Verify Code</Caption>
-              <Caption y={193} size={12} color={PALE}>Please enter the code we just sent to email</Caption>
-              <Caption y={211} size={12} color={TEAL}>{email.trim()}</Caption>
-              <At x={43} y={263} w={305} h={45} style={styles.otp}>
-                {Array.from({ length: 6 }, (_, index) => <View key={index} style={styles.otpBox}>
-                  <Copy color="#212121" size={24} face="Poppins_700Bold">{code[index] ?? ''}</Copy>
-                </View>)}
-                <TextInput accessibilityLabel="Six-digit verification code" style={styles.otpInput}
-                  value={code} onChangeText={value => { setCode(value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
-                  keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code"
-                  caretHidden selectionColor="transparent" />
-              </At>
-              <Caption y={321} size={12} color={PALE}>Didn’t receive code?</Caption>
-              <At y={340} style={styles.inline}><Action bold onPress={() => Alert.alert('Preview code', `Use ${DEMO_CODE} to verify.`)}>Resend Code</Action></At>
-              {!!error && <Caption y={360} size={11} color="#A22E36">{error}</Caption>}
-              <Button x={33} y={383} w={322} label="Verify"
-                onPress={verifySignup} />
-              <At y={435} style={styles.inline}><Action onPress={() => navigate('signup')}>Edit email</Action></At>
-            </>}
+          {screen === 'verify' && <>
+            <View style={styles.authHeader}>
+              <Copy size={26} color={NAVY} face="Poppins_700Bold" accessibilityRole="header" style={styles.centerText}>Verify Code</Copy>
+              <Copy size={14} color={MUTED} style={styles.centerText}>Please enter the code we just sent to email</Copy>
+              <Copy size={14} color={LINK} style={styles.centerText}>{email.trim()}</Copy>
+            </View>
+            <View style={styles.otpRow}>
+              {Array.from({ length: 6 }, (_, index) => <Pressable key={index} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+                onPress={() => otpRef.current?.focus()} style={[styles.otpBox, errorField === 'code' && styles.inputBoxInvalid]}>
+                <Copy color="#212121" size={24} face="Poppins_700Bold">{code[index] ?? ''}</Copy>
+              </Pressable>)}
+              <TextInput ref={otpRef} accessibilityLabel="Six-digit verification code" style={styles.otpInput}
+                value={code} onChangeText={value => { setCode(value.replace(/\D/g, '').slice(0, 6)); clearError('code'); }}
+                onSubmitEditing={verifySignup} returnKeyType="go" autoFocus importantForAutofill="yes"
+                keyboardType="number-pad" textContentType="oneTimeCode" aria-invalid={errorField === 'code' || undefined}
+                autoComplete={Platform.OS === 'android' ? 'sms-otp' : 'one-time-code'}
+                caretHidden selectionColor="transparent" />
+            </View>
+            <View style={styles.errorSlot} accessibilityLiveRegion="polite" accessibilityRole={errorField === 'code' ? 'alert' : undefined}>
+              {errorField === 'code' && <Copy size={12} color={ERROR} style={styles.centerText}>{error}</Copy>}
+            </View>
+            <Copy size={13} color={MUTED} style={[styles.centerText, styles.otpPrompt]}>Didn’t receive code?</Copy>
+            <View style={styles.inline}><Action bold onPress={resendCode} disabled={busy}>Resend Code</Action></View>
+            <FormBanner>{formError}</FormBanner>
+            <FormBanner tone="notice">{notice}</FormBanner>
+            <Button label="Verify" busyLabel="Please wait…" disabled={busy} busy={busy} onPress={verifySignup} style={styles.spaced} />
+            <View style={styles.inline}><Action onPress={() => navigate('signup')}>Edit email</Action></View>
+            <View style={styles.inline}><Action onPress={() => navigate('signin')}>Already have an account? Sign in</Action></View>
+          </>}
 
-            {screen === 'verified' && <>
-              <Caption y={280} size={24} face="Poppins_700Bold" header>Successfully Verified!</Caption>
-              <At x={143} y={345} w={104} h={104}><VerificationMark /></At>
-            </>}
+          {screen === 'forgot' && <>
+            <View style={styles.topBar}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in" hitSlop={8}
+                onPress={() => { setPassword(''); navigate('signin'); }} style={styles.backButton}>
+                <Copy size={26} color={NAVY}>‹</Copy>
+              </Pressable>
+            </View>
+            <View style={styles.authHeader}>
+              <Copy size={26} color={NAVY} face="Poppins_700Bold" accessibilityRole="header" style={styles.centerText}>Forgot Password</Copy>
+              <Copy size={14} color={MUTED} style={styles.centerText}>Enter your account email and we’ll send a six-digit reset code.</Copy>
+            </View>
+            <View style={styles.form}>
+              <Field label="Email" value={email} inputRef={emailRef} autoComplete="email" autoCapitalize="none" keyboardType="email-address"
+                returnKeyType="send" onSubmitEditing={sendResetCode} autoFocus invalid={errorField === 'email'}
+                error={errorField === 'email' ? error : ''} onChangeText={value => { setEmail(value); clearError('email'); }} />
+              <FormBanner>{formError}</FormBanner>
+              <Button label="Send Reset Code" busyLabel="Please wait…" disabled={busy} busy={busy} onPress={sendResetCode} />
+              <View style={styles.inline}><Action onPress={() => { setPassword(''); navigate('signin'); }}>Back to sign in</Action></View>
+            </View>
+          </>}
 
-          </View>
+          {screen === 'reset' && <>
+            <View style={styles.authHeader}>
+              <Copy size={26} color={NAVY} face="Poppins_700Bold" accessibilityRole="header" style={styles.centerText}>Reset Code</Copy>
+              <Copy size={14} color={MUTED} style={styles.centerText}>Enter the code we sent to</Copy>
+              <Copy size={14} color={LINK} style={styles.centerText}>{email.trim()}</Copy>
+            </View>
+            <View style={styles.otpRow}>
+              {Array.from({ length: 6 }, (_, index) => <Pressable key={index} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+                onPress={() => resetOtpRef.current?.focus()} style={[styles.otpBox, errorField === 'code' && styles.inputBoxInvalid]}>
+                <Copy color="#212121" size={24} face="Poppins_700Bold">{resetCode[index] ?? ''}</Copy>
+              </Pressable>)}
+              <TextInput ref={resetOtpRef} accessibilityLabel="Six-digit password reset code" style={styles.otpInput}
+                value={resetCode} onChangeText={value => { setResetCode(value.replace(/\D/g, '').slice(0, 6)); clearError('code'); }}
+                onSubmitEditing={checkResetCode} returnKeyType="go" autoFocus importantForAutofill="yes"
+                keyboardType="number-pad" textContentType="oneTimeCode" aria-invalid={errorField === 'code' || undefined}
+                autoComplete={Platform.OS === 'android' ? 'sms-otp' : 'one-time-code'}
+                caretHidden selectionColor="transparent" />
+            </View>
+            <View style={styles.errorSlot} accessibilityLiveRegion="polite" accessibilityRole={errorField === 'code' ? 'alert' : undefined}>
+              {errorField === 'code' && <Copy size={12} color={ERROR} style={styles.centerText}>{error}</Copy>}
+            </View>
+            <FormBanner>{formError}</FormBanner>
+            <Button label="Continue" busyLabel="Please wait…" disabled={busy} busy={busy} onPress={checkResetCode} style={styles.spaced} />
+            <View style={styles.inline}><Action onPress={() => navigate('forgot')}>Use a different email</Action></View>
+          </>}
+
+          {screen === 'reset-new' && <>
+            <View style={styles.authHeader}>
+              <Copy size={26} color={NAVY} face="Poppins_700Bold" accessibilityRole="header" style={styles.centerText}>New Password</Copy>
+              <Copy size={14} color={MUTED} style={styles.centerText}>Choose a new password for {email.trim()}.</Copy>
+            </View>
+            <View style={styles.form}>
+              <Field label="New Password" value={resetPassword} inputRef={passwordRef} autoComplete="new-password" autoCapitalize="none"
+                returnKeyType="go" onSubmitEditing={saveNewPassword} autoFocus invalid={errorField === 'password'}
+                error={errorField === 'password' ? error : ''} onChangeText={value => { setResetPassword(value); clearError('password'); }}
+                visible={visible} toggle={() => setVisible(!visible)} />
+              <FormBanner>{formError}</FormBanner>
+              <Button label="Save Password" busyLabel="Please wait…" disabled={busy} busy={busy} onPress={saveNewPassword} />
+            </View>
+          </>}
+
+          {screen === 'verified' && <View style={styles.verified}>
+            <Copy size={26} color={NAVY} face="Poppins_700Bold" accessibilityRole="header" style={styles.centerText}>Successfully Verified!</Copy>
+            <VerificationMark />
+          </View>}
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
-    {signup && termsOpen && <Modal animationType="slide" onRequestClose={() => setTermsOpen(false)}>
+    {signup && termsOpen && <Modal animationType={reducedMotion ? 'none' : 'slide'} onRequestClose={() => setTermsOpen(false)}>
       <LegalDocument document="terms" onBack={() => setTermsOpen(false)} />
     </Modal>}
   </SafeAreaView>;
@@ -349,34 +668,82 @@ function MoldGuard() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#FFF' },
-  viewport: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
+  authScroll: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 20 },
+  authColumn: { width: '100%', maxWidth: AUTH_MAX_WIDTH, alignSelf: 'center' },
   splash: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   splashDevice: { width: 119, height: 102 },
   wordmark: { flexDirection: 'row', gap: 3 },
   centerText: { textAlign: 'center' },
-  fill: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  spaced: { marginTop: 8 },
+  label: { marginBottom: 6 },
+  field: { width: '100%' },
+  inputBox: { minHeight: 48, flexDirection: 'row', alignItems: 'center', borderRadius: 12,
+    backgroundColor: '#F7FAFC', borderColor: '#C9D6E1', borderWidth: 1 },
+  inputBoxInvalid: { borderColor: ERROR, borderWidth: 1.5, backgroundColor: '#FFF7F7' },
+  input: { flex: 1, minWidth: 0, minHeight: 48, paddingHorizontal: 14, paddingVertical: 10, color: NAVY,
+    fontFamily: 'Poppins_400Regular', fontSize: 16 },
+  eye: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: 2 },
+  errorSlot: { minHeight: 18, justifyContent: 'center', paddingTop: 2 },
+  button: { minHeight: 48, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    paddingHorizontal: 18, paddingVertical: 10, backgroundColor: NAVY },
+  buttonSecondary: { backgroundColor: '#F0F4F7', borderWidth: 1, borderColor: '#C9D6E1' },
+  buttonIntro: { borderRadius: 10 },
+  buttonDisabled: { opacity: 0.55 },
+  buttonPressed: { opacity: 0.78 },
+  buttonSpinner: { marginRight: 8 },
+  action: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 2 },
+  actionPressed: { opacity: 0.65 },
   underline: { textDecorationLine: 'underline' },
-  photo: { width: '100%', height: '100%', borderRadius: 20 },
-  dots: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 3 },
-  dot: { width: 6, height: 6, borderRadius: 3 },
-  label: { height: 19, paddingLeft: 2 },
-  inputBox: { height: 36, flexDirection: 'row', alignItems: 'center', borderRadius: 10,
-    backgroundColor: '#F9F9F9', borderColor: '#D6DCE2', borderWidth: StyleSheet.hairlineWidth,
-    shadowColor: NAVY, shadowOpacity: 0.25, shadowRadius: 2, shadowOffset: { width: 0, height: 0 }, elevation: 2 },
-  input: { flex: 1, height: '100%', paddingHorizontal: 14, paddingVertical: 0, color: NAVY,
-    fontFamily: 'Poppins_400Regular', fontSize: 13 },
-  eye: { width: 44, height: 36, alignItems: 'center', justifyContent: 'center' },
-  right: { alignItems: 'flex-end' },
-  terms: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  checkbox: { width: 20, height: 20, borderRadius: 10, backgroundColor: NAVY, alignItems: 'center', justifyContent: 'center' },
-  divider: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  banner: { borderRadius: 10, backgroundColor: '#FDF1F2', borderWidth: 1, borderColor: '#E8C3C6',
+    paddingHorizontal: 12, paddingVertical: 9 },
+  noticeBanner: { backgroundColor: '#EEF8F6', borderColor: '#BFE3DC' },
+  bannerText: { lineHeight: 18 },
+  topBar: { minHeight: 44, justifyContent: 'center', marginBottom: 2 },
+  backButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  authHero: { width: 104, height: 104, alignSelf: 'center', marginVertical: 4 },
+  authHeroImage: { width: '100%', height: '100%' },
+  authHeader: { alignItems: 'center', gap: 5, marginBottom: 16 },
+  form: { width: '100%', gap: 6 },
+  forgotRow: { alignItems: 'flex-end', marginTop: -4 },
+  termsBlock: { marginTop: -2 },
+  termsRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 },
+  termsCheck: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 2 },
+  checkbox: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: NAVY, alignItems: 'center', justifyContent: 'center' },
+  checkboxChecked: { backgroundColor: NAVY },
+  divider: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 2 },
   dividerLine: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: '#8294A7' },
-  google: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 25, backgroundColor: '#FFF',
-    elevation: 3, shadowColor: NAVY, shadowOpacity: 0.2, shadowRadius: 2, shadowOffset: { width: 0, height: 2 } },
-  inline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3 },
-  otp: { flexDirection: 'row', gap: 7 },
-  otpBox: { width: 45, height: 45, borderRadius: 10, backgroundColor: '#F9F9F9',
-    alignItems: 'center', justifyContent: 'center', borderColor: '#DCE2E7', borderWidth: StyleSheet.hairlineWidth },
-  otpInput: { ...StyleSheet.absoluteFillObject, color: 'transparent', padding: 0 },
+  googleRow: { alignItems: 'center', justifyContent: 'center' },
+  google: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 26, backgroundColor: '#FFF',
+    borderWidth: 1, borderColor: '#DCE5EC', elevation: 2, shadowColor: NAVY, shadowOpacity: 0.14, shadowRadius: 2, shadowOffset: { width: 0, height: 2 } },
+  inline: { minHeight: 44, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 2 },
+  otpRow: { alignSelf: 'center', width: '100%', maxWidth: 340, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  otpBox: { flex: 1, maxWidth: 50, minHeight: 52, borderRadius: 10, backgroundColor: '#F7FAFC',
+    alignItems: 'center', justifyContent: 'center', borderColor: '#DCE2E7', borderWidth: 1 },
+  // Keep one real input for keyboard/autofill, but never let it paint a second
+  // value beside the six visual code cells (RN Web can ignore transparent text
+  // when an input is stretched with absoluteFillObject).
+  otpInput: { position: 'absolute', left: 0, top: 0, width: 1, height: 1, opacity: 0,
+    color: 'transparent', backgroundColor: 'transparent', borderWidth: 0, padding: 0, margin: 0,
+    outlineStyle: 'none' },
+  otpPrompt: { marginTop: 8 },
+  intro: { width: '100%', alignSelf: 'center' },
+  introMedia: { width: '100%', backgroundColor: '#F1F6FA', borderRadius: 20, overflow: 'hidden',
+    alignItems: 'center', justifyContent: 'center' },
+  introPhotoFrame: { backgroundColor: '#EAF1F6' },
+  introPhoto: { width: '100%', height: '100%' },
+  introDevice: { width: '58%', height: '82%', maxWidth: 220, maxHeight: 220 },
+  iconBadge: { position: 'absolute', left: 12, bottom: 12, width: 46, height: 46, borderRadius: 23,
+    backgroundColor: 'rgba(255,255,255,0.9)', alignItems: 'center', justifyContent: 'center' },
+  iconEmoji: { fontSize: 24, lineHeight: 30 },
+  introCopy: { gap: 6, marginTop: 18 },
+  introDescription: { lineHeight: 21, paddingHorizontal: 6 },
+  previewNote: { marginTop: 8, lineHeight: 16, paddingHorizontal: 10 },
+  dots: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 4 },
+  dotTarget: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#D5E1EA' },
+  dotActive: { backgroundColor: NAVY },
+  introActions: { flexDirection: 'row', gap: 10, marginTop: 2 },
+  introButton: { flex: 1 },
   mark: { width: 104, height: 104, borderRadius: 52, backgroundColor: '#55D300', alignItems: 'center', justifyContent: 'center' },
+  verified: { alignItems: 'center', gap: 24, paddingVertical: 48 },
 });

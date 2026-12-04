@@ -12,7 +12,7 @@ export default function LegalDocument({ document, onBack, onPrivacySettings }) {
   return <SafeAreaView style={[styles.screen, dark && styles.dark]}>
     <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
     <View style={styles.toolbar}>
-      <Pressable onPress={onBack} style={styles.back} accessibilityRole="button" accessibilityLabel="Back">
+      <Pressable onPress={onBack} hitSlop={8} style={styles.back} accessibilityRole="button" accessibilityLabel="Back">
         <Icon name="Back" size={22} color="#577C8E" />
       </Pressable>
       <Label size={15} weight={700} style={styles.toolbarTitle}>{title}</Label>

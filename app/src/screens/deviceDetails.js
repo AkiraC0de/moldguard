@@ -3,8 +3,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, BackHandler, Image, PanResponder, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
-import { Icon, Label, ink } from '../components/dashboard/ui';
+import { Icon, Label, ink, muted } from '../components/dashboard/ui';
 import AlertSettings from '../components/dashboard/alertSettings';
+import { PreviewNotice } from '../components/dashboard/dailyAnalytics';
 import { sharedStyles } from '../components/dashboard/sharedStyles';
 
 const pod = require('../../assets/moldguard/home-pod.png');
@@ -109,13 +110,14 @@ export default function DeviceDetails({ device, onClose, onToggle, onAlertChange
       <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={styles.detailContent} scrollEnabled={!alertsOpen}
         accessibilityElementsHidden={alertsOpen} importantForAccessibility={alertsOpen ? 'no-hide-descendants' : 'auto'}>
-        <Pressable style={styles.detailBack} accessibilityRole="button" accessibilityLabel="Back to Home" onPress={onClose}>
+        <Pressable style={styles.detailBack} accessibilityRole="button" accessibilityLabel="Back to Home" hitSlop={8} onPress={onClose}>
           <Icon name="Back" size={20} />
         </Pressable>
         <Label size={20} weight={700} accessibilityRole="header">{device.name}</Label>
         <Label size={12}>{device.room}</Label>
+        <PreviewNotice style={styles.detailNotice}>Preview build — readings come from a sample feed. Power controls stay on this phone and do not reach a physical pod.</PreviewNotice>
         <View style={styles.detailActions}>
-          <View style={styles.detailAction} accessible accessibilityLabel={`Wi-Fi signal: ${wifi.label}, ${device.signal} of 3 bars`}>
+          <View style={styles.detailAction} accessible accessibilityLabel={`Sample signal indicator: ${wifi.label}, ${device.signal} of 3 bars. Not a live Wi-Fi reading.`}>
             <WifiIcon signal={device.signal} />
           </View>
           <Pressable style={styles.detailAction} accessibilityRole="button" accessibilityLabel="Set Mold Risk Alerts" onPress={() => setAlertsOpen(true)}>
@@ -129,6 +131,13 @@ export default function DeviceDetails({ device, onClose, onToggle, onAlertChange
               colors={device.risk === 'Medium' ? ['#FFCC32', '#FFF2C0'] : ['#5EDDD1', '#D1FCF2']} />
           </>}
         </View>
+        {device.on && !readingsPending && !alertsOpen && <View style={styles.liveStrip}>
+          <Label size={11} weight={700}>{device.temperature != null ? `${Number(device.temperature).toFixed(1)}°C` : '—'}</Label>
+          <Label size={11} color={muted}>·</Label>
+          <Label size={11} color={device.tankFull ? '#B3261E' : muted}>{device.tankFull ? 'Tank full' : `${device.water ?? '—'}% tank`}</Label>
+          {device.faultCode != null && <><Label size={11} color={muted}>·</Label><Label size={11} weight={700} color="#B3261E">Fault {device.faultCode}</Label></>}
+          {device.tankFull && <Label size={11} weight={700} color="#B3261E">· Empty the tank</Label>}
+        </View>}
         {device.on && readingsPending && !alertsOpen && <Label size={11} style={styles.readingsStatus}>Collecting first readings</Label>}
         <View style={[styles.detailPod, alertsOpen && styles.hiddenDetail]}
           onLayout={({ nativeEvent: { layout: { width, height } } }) => setPanelSize({ width, height })}>
@@ -138,6 +147,7 @@ export default function DeviceDetails({ device, onClose, onToggle, onAlertChange
           <View style={styles.detailPowerArea}>
             <PodPowerSlider on={device.on} name={device.name} onToggle={onToggle} />
             <Label size={11} weight={700}>{device.on ? 'TURN OFF' : 'TURN ON'}</Label>
+            <Label size={9} color={muted}>Local preview only — no pod is switched.</Label>
           </View>
         </View>
       </ScrollView>
@@ -151,10 +161,12 @@ const baseStyles = StyleSheet.create({
   gaugeTrack: { height: 181, width: 45, borderRadius: 22, backgroundColor: '#EDF2F5', justifyContent: 'flex-end', overflow: 'hidden' },
   gaugePlaceholder: { textAlign: 'center', paddingBottom: 7 },
   readingsStatus: { marginTop: -12, marginBottom: 12, textAlign: 'center' },
+  liveStrip: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 5, marginTop: -8, marginBottom: 10 },
   gaugeFill: { borderRadius: 22, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 5 },
   details: { flex: 1, backgroundColor: '#FCFDFE' },
   detailContent: { flexGrow: 1, alignItems: 'center', paddingTop: 26 },
   detailBack: { position: 'absolute', top: 8, left: 12, width: 44, height: 44, alignItems: 'center', justifyContent: 'center', zIndex: 1 },
+  detailNotice: { alignSelf: 'stretch', marginHorizontal: 22, marginTop: 10 },
   detailActions: { flexDirection: 'row', gap: 9, marginTop: 10, zIndex: 1 },
   detailAction: { width: 47, height: 45, borderRadius: 10, borderWidth: 1, borderColor: '#E5ECF0',
     backgroundColor: '#FFF', alignItems: 'center', justifyContent: 'center', elevation: 2 },
